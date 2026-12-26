@@ -19,11 +19,9 @@ https://render.com/deploy?repo=https://github.com/vswindiaprojects/vsw-work-mana
 
 It creates a Singapore free Node web service named `worksphere-api` from `backend/`, with build command `npm ci && npm run build`, start command `npm start` and health check `/api/health`. Render supplies `PORT`.
 
-Set the Blueprint's prompted variables:
+`FRONTEND_ORIGIN` and `APP_URL` are prefilled for the Vercel preview domain. Set the Blueprint's prompted secret/database variables:
 
 ```text
-FRONTEND_ORIGIN=https://worksphere-client-preview.vercel.app
-APP_URL=https://worksphere-client-preview.vercel.app
 MYSQL_HOST=<reachable public MySQL host>
 MYSQL_PORT=<reachable public MySQL TCP port>
 MYSQL_DATABASE=<existing database name>
