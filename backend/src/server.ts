@@ -69,6 +69,7 @@ app.use('/api/projects', projectPlanningRoutes);
 app.use('/api/automation', automationRoutes);
 app.post('/api/billing/webhook', razorpayWebhook);
 app.use('/api/billing', billingRoutes);
+app.get('/api/health/live', (_req, res) => res.json({ status: 'ok' }));
 app.get('/api/health', async (_req, res) => {
   try { await pool.query('SELECT 1'); return res.json({ status: 'ok', database: 'connected' }); }
   catch { return res.status(503).json({ status: 'degraded', database: 'unavailable' }); }
