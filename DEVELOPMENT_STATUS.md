@@ -11,7 +11,7 @@ Backend hosting target: Render (user preference update)
 - Removed the blocking "Connect Clerk to WorkSphere" setup page from `/`. When `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` is not configured, the home page now renders the built-in email/password sign-in UI; when the key exists, the Clerk gate is used. Sign-in/sign-up fallback notices now reference the Render API service instead of Railway.
 - Prepared the public GitHub repository `https://github.com/vswindiaprojects/vsw-work-manage-app` for Render Blueprint deploys (`https://render.com/deploy?repo=https://github.com/vswindiaprojects/vsw-work-manage-app`).
 - `render.yaml` now also prompts for `RESEND_API_KEY`, `AUTH_EMAIL_FROM`, `GOOGLE_AI_API_KEY` and defaults `GOOGLE_AI_MODEL`. Added Express `trust proxy` for Render and a MySQL connect timeout.
-- Vercel `NEXT_PUBLIC_API_URL` is configured for the expected Render URL `https://worksphere-api.onrender.com`.
+- Vercel `NEXT_PUBLIC_API_URL` is configured for the expected Render URL `https://worksphere-api.onrender.com` and the frontend production deployment was updated. Live `/` returns HTTP 200, shows the WorkSphere app shell with email/password sign-in, and no longer shows the "Connect Clerk" / Railway notice.
 - Still pending user action: Render sign-in for the actual service deploy, Clerk keys (optional if using email/password), and a running reachable MySQL database (the Railway MySQL service is stopped and private, and the local MySQL port is closed).
 - No existing database was connected, modified or migrated in this update.
 
