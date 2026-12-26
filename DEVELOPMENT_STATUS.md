@@ -9,11 +9,13 @@ Backend hosting target: Render (user preference update)
 ## Deployment update (2026-12-26, latest)
 
 - Removed the blocking "Connect Clerk to WorkSphere" setup page from `/`. When `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` is not configured, the home page now renders the built-in email/password sign-in UI; when the key exists, the Clerk gate is used. Sign-in/sign-up fallback notices now reference the Render API service instead of Railway.
-- Prepared the public GitHub repository `https://github.com/vswindiaprojects/vsw-work-manage-app` for Render Blueprint deploys (`https://render.com/deploy?repo=https://github.com/vswindiaprojects/vsw-work-manage-app`).
-- `render.yaml` now also prompts for `RESEND_API_KEY`, `AUTH_EMAIL_FROM`, `GOOGLE_AI_API_KEY` and defaults `GOOGLE_AI_MODEL`. Added Express `trust proxy` for Render and a MySQL connect timeout.
-- Vercel `NEXT_PUBLIC_API_URL` is configured for the expected Render URL `https://worksphere-api.onrender.com` and the frontend production deployment was updated. Live `/` returns HTTP 200, shows the WorkSphere app shell with email/password sign-in, and no longer shows the "Connect Clerk" / Railway notice.
-- Still pending user action: Render sign-in for the actual service deploy, Clerk keys (optional if using email/password), and a running reachable MySQL database (the Railway MySQL service is stopped and private, and the local MySQL port is closed).
-- No existing database was connected, modified or migrated in this update.
+- Backend deployed on Render: `https://worksphere-api-ihe6.onrender.com` (service `worksphere-api`, id `srv-dcnpgj6c6qcc73e4ca7g`, free plan, Singapore, branch `main`, root dir `backend`, auto-deploy on push). Render assigned the `-ihe6` suffix because `worksphere-api` was already taken. Live deploy commit `5ad7419`.
+- First deploy failures fixed: `NODE_ENV=production` made `npm ci` skip devDependencies (now `npm ci --include=dev && npm run build`), and the startup `generateRecurringTasks()` rejection crashed the process when MySQL was unreachable (now caught and logged).
+- Added `GET /api/health/live` (always-200 liveness probe used by Render) and kept `GET /api/health` as the database readiness probe. Render env vars set: `NODE_ENV=production`, `FRONTEND_ORIGIN`, `APP_URL`, `JWT_SECRET` (generated, server-only), `GOOGLE_AI_MODEL=gemini-2.5-flash`.
+- Vercel `NEXT_PUBLIC_API_URL` updated to `https://worksphere-api-ihe6.onrender.com` for Production and Preview, and the frontend production deployment was redeployed. Live `/` returns HTTP 200, loads the WorkSphere email/password sign-in UI, and its bundle points to the Render API.
+- Live checks: `GET /api/health/live` → `200 {"status":"ok"}`; `GET /api/health` → `503 {"status":"degraded","database":"unavailable"}`; `POST /api/auth/refresh` → `401 {"error":"Authentication required."}` with `Access-Control-Allow-Origin: https://worksphere-client-preview.vercel.app`.
+- Still pending user action: a reachable MySQL 8 database for Render (`MYSQL_HOST`, `MYSQL_PORT`, `MYSQL_DATABASE`, `MYSQL_USER`, `MYSQL_PASSWORD`) — the Railway MySQL service is stopped (trial expired) and private, and local MySQL port is closed. Optional Clerk keys (email/password works without Clerk), Razorpay keys, Resend and Google AI keys are also not configured.
+- No database was connected, modified or migrated in this update; login/data APIs will work only after the database is configured and migrations are applied.
 
 ## Project audit
 

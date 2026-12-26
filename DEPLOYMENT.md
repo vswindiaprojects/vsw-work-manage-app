@@ -4,22 +4,20 @@
 
 - Vercel project `worksphere-client-preview` serves `https://worksphere-client-preview.vercel.app` from `frontend/` using Next.js App Router.
 - The frontend now works without Clerk keys: when `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` is absent, `/` renders the built-in email/password sign-in instead of the "Connect Clerk" setup page. When the key is present, the Clerk gate is used.
-- GitHub repository: `https://github.com/vswindiaprojects/vsw-work-manage-app` (public, used by Render Blueprint).
-- The Render Blueprint is in `render.yaml`, but no Render service is deployed yet because this workspace has no Render CLI/API credentials or logged-in Render session. Deploy it with the one-click link below.
-- Railway contains the existing MySQL service and persistent volume, but the service is stopped (trial expired) and has no public TCP proxy. No schema inspection or migrations have been run against it.
-- Clerk publishable/secret keys, Razorpay keys and Render environment variables are not configured yet.
+- GitHub repository: `https://github.com/vswindiaprojects/vsw-work-manage-app` (public, deployed to Render).
+- Render backend is live at `https://worksphere-api-ihe6.onrender.com` (service `worksphere-api`, id `srv-dcnpgj6c6qcc73e4ca7g`, free plan, Singapore, branch `main`, root dir `backend`). `/api/health/live` returns `{"status":"ok"}`. The service name `worksphere-api` was already taken on Render, so Render assigned the `-ihe6` suffix; Vercel `NEXT_PUBLIC_API_URL` (Production + Preview) points to the assigned URL.
+- `/api/health` currently returns `503 {"status":"degraded","database":"unavailable"}` because no reachable MySQL 8 database is configured on Render yet (`MYSQL_*` env vars are not set). Login and all data APIs will fail until a public MySQL 8 database is supplied. Database migrations and seeds have not been run.
+- `render.yaml` is kept in sync with the service settings (`npm ci --include=dev && npm run build`, `npm start`, health check `/api/health/live`). `NODE_ENV=production` makes plain `npm ci` skip devDependencies, so `--include=dev` is required for the TypeScript build.
+- Railway still contains the old MySQL service and persistent volume, but the service is stopped (trial expired) and has no public TCP proxy.
+- Clerk publishable/secret keys, Razorpay keys, Resend/Google AI keys and MySQL credentials are not configured yet.
 
 ## Render backend
 
-Open the Blueprint deploy page and sign in to Render:
+The live service is `https://worksphere-api-ihe6.onrender.com` (name `worksphere-api`). It was created from the CLI with a Singapore free Node web service from `backend/`, build command `npm ci --include=dev && npm run build`, start command `npm start` and Render health check `/api/health/live`. Render supplies `PORT`; `NODE_ENV=production` and `FRONTEND_ORIGIN`/`APP_URL` (Vercel preview URL) and a generated `JWT_SECRET` are already set.
 
-```text
-https://render.com/deploy?repo=https://github.com/vswindiaprojects/vsw-work-manage-app
-```
+`/api/health/live` is the liveness probe used by Render (it returns `{"status":"ok"}` even while the database is down). `/api/health` is the readiness probe: it returns `{"status":"ok","database":"connected"}` only when MySQL answers `SELECT 1`, otherwise `503 {"status":"degraded","database":"unavailable"}`.
 
-It creates a Singapore free Node web service named `worksphere-api` from `backend/`, with build command `npm ci && npm run build`, start command `npm start` and health check `/api/health`. Render supplies `PORT`.
-
-`FRONTEND_ORIGIN` and `APP_URL` are prefilled for the Vercel preview domain. Set the Blueprint's prompted secret/database variables:
+If you instead deploy from the Blueprint page (`https://render.com/deploy?repo=https://github.com/vswindiaprojects/vsw-work-manage-app`), Render will create another service (or you can copy these settings). `FRONTEND_ORIGIN` and `APP_URL` are prefilled for the Vercel preview domain. Set the Blueprint's prompted secret/database variables:
 
 ```text
 MYSQL_HOST=<reachable public MySQL host>
@@ -44,14 +42,14 @@ Database notes:
 - Alternatively, provide any reachable MySQL 8 database (for example a MySQL service from another host).
 - Before migrating, inspect and back up the existing database. Then run only missing migrations from the backend deploy environment (`npm run db:migrate` in `backend/`, or from the Render Shell). Migrations 009 and 010 add Clerk identity and billing tables. Do not put migrations in the automatic web-service build command.
 
-After deployment verify `GET https://worksphere-api.onrender.com/api/health` returns `{"status":"ok","database":"connected"}`. If Render assigns a different URL because the service name was taken, update `NEXT_PUBLIC_API_URL` on Vercel to the assigned URL.
+After configuring MySQL, verify `GET https://worksphere-api-ihe6.onrender.com/api/health` returns `{"status":"ok","database":"connected"}` and `GET https://worksphere-api-ihe6.onrender.com/api/health/live` returns `{"status":"ok"}`. If the Render service URL changes, update `NEXT_PUBLIC_API_URL` on Vercel and redeploy the frontend.
 
 ## Vercel frontend
 
 Set these values in Vercel **Preview** and **Production**:
 
 ```text
-NEXT_PUBLIC_API_URL=https://worksphere-api.onrender.com
+NEXT_PUBLIC_API_URL=https://worksphere-api-ihe6.onrender.com
 NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=pk_test_or_pk_live_...
 ```
 
@@ -69,9 +67,9 @@ Never add Clerk secret or Razorpay secret values to Vercel. Redeploy the `fronte
 
 - Create recurring Razorpay plans first, then configure each provider plan ID and price from Billing as a system administrator.
 - Workspace administrators create client invoices in INR; the API stores amount in paise and clients only see/pay invoices mapped to their own client account.
-- Configure Razorpay webhook URL `https://worksphere-api.onrender.com/api/billing/webhook` with the same webhook secret stored on Render.
+- Configure Razorpay webhook URL `https://worksphere-api-ihe6.onrender.com/api/billing/webhook` with the same webhook secret stored on Render.
 - Test Clerk sign-in, signup, identity mapping, workspace creation, account deactivation, subscription checkout, invoice checkout, server-side signature/provider-status checks and duplicate webhook delivery using test credentials.
 
 ## Provider notes
 
-Render's free web service sleeps after inactivity. The backend health check returns HTTP 503 while MySQL is unreachable, so make sure the database is running and publicly reachable before deploying. Uploaded files are stored on the Render instance filesystem (`FILE_STORAGE_DIR`) and are lost on redeploy unless persistent storage is added. See [Render health checks](https://render.com/docs/health-checks), [Railway MySQL public access](https://docs.railway.com/databases/mysql), and [Razorpay payment integration](https://razorpay.com/docs/payments/payment-gateway/web-integration/standard/integration-steps).
+Render's free web service sleeps after inactivity. The Render health check uses `/api/health/live` so the service can start and serve CORS/error responses even when MySQL is down; `/api/health` returns HTTP 503 while MySQL is unreachable, so make sure the database is running and publicly reachable before using the app. Uploaded files are stored on the Render instance filesystem (`FILE_STORAGE_DIR`) and are lost on redeploy unless persistent storage is added. See [Render health checks](https://render.com/docs/health-checks), [Railway MySQL public access](https://docs.railway.com/databases/mysql), and [Razorpay payment integration](https://razorpay.com/docs/payments/payment-gateway/web-integration/standard/integration-steps).
