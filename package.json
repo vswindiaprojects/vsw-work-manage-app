@@ -1,0 +1,12 @@
+{
+  "name": "worksphere-monorepo",
+  "private": true,
+  "scripts": {
+    "dev:web": "npm --prefix frontend run dev",
+    "build:web": "npm --prefix frontend run build",
+    "dev:api": "npm --prefix backend run dev",
+    "build:api": "npm --prefix backend run build",
+    "db:migrate": "npm --prefix backend run db:migrate",
+    "db:seed-admin": "npm --prefix backend run db:seed-admin"
+  }
+}
