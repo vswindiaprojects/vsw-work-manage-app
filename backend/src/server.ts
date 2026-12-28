@@ -20,6 +20,7 @@ import calendarRoutes from './routes/calendar.js';
 import clientPortalRoutes from './routes/clientPortal.js';
 import taskCommentRoutes from './routes/taskComments.js';
 import projectPlanningRoutes from './routes/projectPlanning.js';
+import projectMemberRoutes from './routes/projectMembers.js';
 import automationRoutes from './routes/automation.js';
 import { runDeadlineAutomations } from './services/automation.js';
 import taskRecurrenceRoutes from './routes/taskRecurrence.js';
@@ -32,6 +33,7 @@ import riskIssueRoutes from './routes/risksIssues.js';
 import resourceRoutes from './routes/resources.js';
 import reportRoutes from './routes/reports.js';
 import assistantRoutes from './routes/assistant.js';
+import superAdminRoutes from './routes/superAdmin.js';
 
 requiredSecret();
 const app = express();
@@ -40,10 +42,14 @@ app.disable('x-powered-by');
 app.set('trust proxy', 1);
 app.use(helmet());
 const frontendOrigins = (process.env.FRONTEND_ORIGIN ?? 'http://localhost:3000').split(',').map((origin) => origin.trim()).filter(Boolean);
+app.use((req, res, next) => {
+  const origin = req.header('Origin');
+  if (origin && !frontendOrigins.includes(origin)) return res.status(403).json({ error: 'Origin is not allowed by CORS.' });
+  return next();
+});
 app.use(cors({
   origin(origin, callback) {
-    if (!origin || frontendOrigins.includes(origin) || /^https:\/\/worksphere-client-preview(?:-[a-z0-9-]+)?\.vercel\.app$/.test(origin)) return callback(null, true);
-    return callback(new Error('Origin is not allowed by CORS.'));
+    return callback(null, !origin || frontendOrigins.includes(origin));
   },
   credentials: true,
   methods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE', 'OPTIONS'],
@@ -54,6 +60,7 @@ app.use('/api/auth', rateLimit({ windowMs: 15 * 60 * 1000, limit: 20, standardHe
 app.use('/api/auth', authRoutes);
 app.use('/api/clients', clientRoutes);
 app.use('/api/projects', projectRoutes);
+app.use('/api/projects', projectMemberRoutes);
 app.use('/api/tasks', taskRoutes);
 app.use('/api/employees', employeeRoutes);
 app.use('/api/attendance', attendanceRoutes);
@@ -76,6 +83,7 @@ app.get('/api/health', async (_req, res) => {
 });
 app.use('/api/dashboard', dashboardRoutes);
 app.use('/api/portals', portalRoutes);
+app.use('/api/super-admin', superAdminRoutes);
 app.use('/api/files', secureFileRoutes);
 app.use('/api/forms', formRoutes);
 app.use('/api/resources', resourceRoutes);

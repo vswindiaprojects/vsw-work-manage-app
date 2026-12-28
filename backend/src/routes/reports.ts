@@ -110,13 +110,14 @@ router.get('/:type', async (req, res, next) => {
     const projectIn = inFilter('p.id', projects);
     const taskProjectIn = inFilter('t.project_id', projects);
     const employeeIn = inFilter('e.id', employees);
+    const budgetProjection = user(req).role === 'client' ? '' : ',p.budget';
     const from = filters.from ?? '1000-01-01';
     const to = filters.to ?? '9999-12-30';
     let rows: RowDataPacket[] = [];
 
     if (type === 'project-performance' || type === 'project-progress') {
-      [rows] = await pool.execute<RowDataPacket[]>(`SELECT p.id AS projectId,p.name AS projectName,p.status,p.priority,p.start_date AS startDate,p.deadline,
-        p.budget,COUNT(DISTINCT t.id) AS totalTasks,COUNT(DISTINCT CASE WHEN t.status='completed' THEN t.id END) AS completedTasks,
+      [rows] = await pool.execute<RowDataPacket[]>(`SELECT p.id AS projectId,p.name AS projectName,p.status,p.priority,p.start_date AS startDate,p.deadline${budgetProjection},
+        COUNT(DISTINCT t.id) AS totalTasks,COUNT(DISTINCT CASE WHEN t.status='completed' THEN t.id END) AS completedTasks,
         COUNT(DISTINCT CASE WHEN t.status NOT IN ('completed','cancelled') AND t.due_date<CURRENT_DATE THEN t.id END) AS overdueTasks,
         ROUND(100*COUNT(DISTINCT CASE WHEN t.status='completed' THEN t.id END)/NULLIF(COUNT(DISTINCT CASE WHEN t.status<>'cancelled' THEN t.id END),0),1) AS progressPercent
         FROM projects p LEFT JOIN tasks t ON t.project_id=p.id AND t.company_id=p.company_id
@@ -184,7 +185,7 @@ router.get('/:type', async (req, res, next) => {
         AND ${employeeIn.sql} AND p.id IN (${projects.length ? projects.map(() => '?').join(',') : 'NULL'})
         ORDER BY te.started_at DESC LIMIT 1000`, [companyId,from,to,...employeeIn.values,...projects]);
     } else {
-      [rows] = await pool.execute<RowDataPacket[]>(`SELECT p.id AS projectId,p.name AS projectName,p.status,p.deadline,p.budget,c.name AS clientName,
+      [rows] = await pool.execute<RowDataPacket[]>(`SELECT p.id AS projectId,p.name AS projectName,p.status,p.deadline${budgetProjection},c.name AS clientName,
         COUNT(DISTINCT t.id) AS totalTasks,COUNT(DISTINCT CASE WHEN t.status='completed' THEN t.id END) AS completedTasks
         FROM projects p LEFT JOIN clients c ON c.id=p.client_id AND c.company_id=p.company_id
         LEFT JOIN tasks t ON t.project_id=p.id AND t.company_id=p.company_id

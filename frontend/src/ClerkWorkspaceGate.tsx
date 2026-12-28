@@ -32,7 +32,7 @@ export default function ClerkWorkspaceGate() {
   useEffect(() => {
     if (!isLoaded) return;
     if (!isSignedIn) { localStorage.removeItem('worksphere_access_token'); localStorage.removeItem('worksphere_user'); setStatus('error'); return; }
-    if (!apiBase) { setError('The Render API URL (NEXT_PUBLIC_API_URL) is missing from this Vercel environment.'); setStatus('error'); return; }
+    if (!apiBase) { setError('The API URL (NEXT_PUBLIC_API_URL) is missing from this Vercel environment.'); setStatus('error'); return; }
     setStatus('checking');
     void exchange();
   }, [isLoaded, isSignedIn]);

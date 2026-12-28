@@ -44,6 +44,10 @@ app.*.symbols
 # Obfuscation related
 app.*.map.json
 
+# Private uploaded files must never be committed
+**/.private-storage/
+.private-storage/
+
 # Android Studio will place build artifacts here
 /android/app/debug
 /android/app/profile

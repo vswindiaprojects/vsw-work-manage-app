@@ -205,7 +205,16 @@ router.get('/allocations', async (req, res, next) => {
       JOIN users u ON u.id=e.user_id JOIN projects p ON p.id=ra.project_id LEFT JOIN tasks t ON t.id=ra.task_id
       WHERE ra.company_id=? AND ra.project_id IN (${projectIds.map(() => '?').join(',')})
       ORDER BY ra.start_date DESC LIMIT 1000`, [companyId, ...projectIds]);
-    return res.json({ data: rows });
+    const [ownEmployee] = await pool.execute<RowDataPacket[]>('SELECT id FROM employees WHERE user_id=? AND company_id=? LIMIT 1', [user(req).id, companyId]);
+    const ownId = Number(ownEmployee[0]?.id ?? 0);
+    const data = [];
+    for (const row of rows) {
+      const permitted = user(req).role === 'company_admin'
+        || Number(row.employeeId) === ownId
+        || await canManageEmployee(user(req), Number(row.employeeId));
+      if (permitted) data.push(row);
+    }
+    return res.json({ data });
   } catch (error) { return next(error); }
 });
 

@@ -1,4 +1,5 @@
 import type { NextFunction, Request, Response } from 'express';
+import type { RowDataPacket } from 'mysql2';
 import jwt from 'jsonwebtoken';
 import { pool } from '../db/pool.js';
 
@@ -41,4 +42,22 @@ export function companyScope(req: Request) {
   if (req.user?.role === 'super_admin') return { sql: '', params: [] as number[] };
   if (!req.user?.companyId) throw new Error('This account has no company assigned.');
   return { sql: ' AND company_id = ?', params: [req.user.companyId] };
+}
+
+export function requirePermission(permissionKey: string) {
+  return async (req: Request, res: Response, next: NextFunction) => {
+    if (req.user?.role === 'super_admin') return next();
+    if (!req.user?.companyId) return res.status(403).json({ error: 'This account has no workspace permission.' });
+    try {
+      const [rows] = await pool.execute<RowDataPacket[]>(
+        `SELECT 1 FROM roles r
+         JOIN role_permissions rp ON rp.role_id=r.id
+         JOIN permissions p ON p.id=rp.permission_id
+         WHERE r.company_id=? AND r.name=? AND p.permission_key=? LIMIT 1`,
+        [req.user.companyId, req.user.role, permissionKey],
+      );
+      if (!rows.length) return res.status(403).json({ error: 'Your role does not have permission for this action.' });
+      return next();
+    } catch (error) { return next(error); }
+  };
 }

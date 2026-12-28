@@ -2,13 +2,16 @@
 
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import {
-  Activity, ArrowDownRight, ArrowUpRight, Bell, BriefcaseBusiness, CalendarDays,
+  Activity, Bell, BriefcaseBusiness, CalendarDays,
   Check, CheckCircle2, ChevronDown, ChevronRight, CircleAlert, CircleCheck, Clock3, Command, CreditCard,
   FolderKanban, Inbox, LayoutDashboard, Menu, MoreHorizontal, Plus, Search,
   Settings2, Sparkles, Target, Users, X, Zap,
 } from 'lucide-react';
 import ClientsPage from './ClientsPage';
 import ProjectsPage from './ProjectsPage';
+import ProjectTeamAssignmentPage from './ProjectTeamAssignmentPage';
+import SuperAdminPage from './SuperAdminPage';
+import TeamApprovalsPage from './TeamApprovalsPage';
 import EmployeesPage from './EmployeesPage';
 import TasksPage from './TasksPage';
 import AttendancePage from './AttendancePage';
@@ -74,6 +77,7 @@ function App() {
   const [summary, setSummary] = useState<Summary>(emptySummary);
   const [portalData, setPortalData] = useState<any>(null);
   const [connected, setConnected] = useState(false);
+  const [summaryLoaded, setSummaryLoaded] = useState(false);
   const [user, setUser] = useState<AppUser | null>(() => { try { return JSON.parse(localStorage.getItem('worksphere_user') ?? 'null') as AppUser | null; } catch { return null; } });
   const [search, setSearch] = useState('');
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -119,7 +123,7 @@ function App() {
   }, [apiBase]);
 
   useEffect(() => {
-    const onExpired = () => { setUser(null); setConnected(false); setSummary(emptySummary); setActive('Overview'); };
+    const onExpired = () => { setUser(null); setConnected(false); setSummaryLoaded(false); setSummary(emptySummary); setActive('Overview'); };
     const onUpdated = (event: Event) => setUser((event as CustomEvent<AppUser>).detail);
     window.addEventListener('worksphere:session-expired', onExpired);
     window.addEventListener('worksphere:session-updated', onUpdated);
@@ -137,14 +141,14 @@ function App() {
     fetch(`${apiBase}/api/portals/me`, { headers: { Authorization: `Bearer ${token()}` } })
       .then(async (response) => {
         if (!response.ok) throw new Error('Portal session unavailable');
-        const body = await response.json(); setPortalData(body.data); setActive(body.data.title); setSummary(emptySummary);
-        setConnected(true);
+        const body = await response.json(); setPortalData(body.data); setActive(body.data.title); setSummary(emptySummary); setSummaryLoaded(false);
         if (user?.role === 'company_admin') {
           const dashboard = await fetch(`${apiBase}/api/dashboard/summary`, { headers: { Authorization: `Bearer ${token()}` } });
-          if (dashboard.ok) { const result = await dashboard.json(); setSummary(result.data); }
-        }
+          if (dashboard.ok) { const result = await dashboard.json(); setSummary(result.data); setSummaryLoaded(true); }
+        } else setSummaryLoaded(true);
+        setConnected(true);
       })
-      .catch(() => { setSummary(emptySummary); setConnected(false); });
+      .catch(() => { setSummary(emptySummary); setSummaryLoaded(false); setConnected(false); });
   }, [apiBase, user?.role]);
 
   useEffect(() => {
@@ -179,7 +183,21 @@ function App() {
     setNotifications((items) => items.map((item) => ({ ...item, readAt: item.readAt ?? new Date().toISOString() }))); setUnreadCount(0);
   }
 
-  const portalNav = (portalData?.navigation as string[] | undefined)?.map((label, index) => ({ label, icon: [LayoutDashboard, FolderKanban, CircleCheck, Users, CalendarDays, Target, CreditCard, Activity, Bell][index % 9], group: index === 0 ? 'WORKSPACE' : index < 5 ? 'MANAGE' : 'INSIGHTS' }));
+  const portalIcon = (label: string) => {
+    if (/dashboard|overview/i.test(label)) return LayoutDashboard;
+    if (/task|approval|form/i.test(label)) return CircleCheck;
+    if (/project|milestone|document/i.test(label)) return FolderKanban;
+    if (/people|team|user|admin|resource/i.test(label)) return Users;
+    if (/calendar|time/i.test(label)) return CalendarDays;
+    if (/risk|issue|audit/i.test(label)) return CircleAlert;
+    if (/report/i.test(label)) return Activity;
+    if (/setting/i.test(label)) return Settings2;
+    if (/notification|inbox/i.test(label)) return Bell;
+    if (/client|budget/i.test(label)) return BriefcaseBusiness;
+    if (/assistant/i.test(label)) return Sparkles;
+    return Target;
+  };
+  const portalNav = (portalData?.navigation as string[] | undefined)?.map((label, index) => ({ label, icon: portalIcon(label), group: index === 0 ? 'WORKSPACE' : index < 5 ? 'MANAGE' : 'INSIGHTS' }));
   const visibleNav = portalNav?.length ? portalNav : user?.role === 'employee' ? nav.filter((item) => ['My tasks', 'Attendance', 'Time tracking', 'My leave', 'Inbox', 'Resource planning', 'Reports', 'AI assistant'].includes(item.label)) : user?.role === 'client' ? nav.filter((item) => ['My projects', 'Billing', 'Inbox'].includes(item.label)) : nav.filter((item) => item.label !== 'My leave' && item.label !== 'My projects');
 
   const filteredTasks = useMemo(() => summary.tasks.filter((task) =>
@@ -191,7 +209,7 @@ function App() {
         <div className="brand"><div className="brand-mark"><Command size={18} strokeWidth={2.6} /></div><span>worksphere</span><button className="icon-button mobile-close" onClick={() => setMobileOpen(false)} aria-label="Close menu"><X size={18} /></button></div>
         <button className="workspace-switch"><div className="workspace-logo">W</div><span className="workspace-copy"><strong>WorkSphere</strong><small>{user ? 'Connected workspace' : 'Sign in to connect'}</small></span><ChevronDown size={15} /></button>
         {['WORKSPACE', 'MANAGE', 'INSIGHTS'].map((group) => <div className="nav-group" key={group}><p className="nav-caption">{group}</p>{visibleNav.filter((item) => item.group === group).map((item) => <button key={item.label} className={`nav-item ${active === item.label ? 'nav-active' : ''}`} onClick={() => { setActive(item.label); setMobileOpen(false); }}><item.icon size={17} strokeWidth={1.8} /><span>{item.label}</span></button>)}</div>)}
-        <div className="sidebar-bottom">{['company_admin','super_admin'].includes(user?.role ?? '') && <button className="nav-item" onClick={() => setActive('Settings')}><Settings2 size={17} /><span>Settings</span></button>}<div className="profile"><div className="avatar avatar-indigo">{user?.name.split(/\s+/).map((part) => part[0]).slice(0, 2).join('') ?? '—'}</div><span className="profile-copy"><strong>{user?.name ?? 'Not signed in'}</strong><small>{user?.role?.replace('_', ' ') ?? 'Live workspace'}</small></span>{user ? <button className="profile-signout" onClick={() => { window.dispatchEvent(new Event('worksphere:clerk-signout')); if(apiBase) void fetch(`${apiBase}/api/auth/logout`, { method: 'POST', credentials: 'include' }).catch(() => undefined); localStorage.removeItem('worksphere_access_token'); localStorage.removeItem('worksphere_user'); setUser(null); setConnected(false); setSummary(emptySummary); setActive('Overview'); }}>Sign out</button> : <MoreHorizontal size={18} />}</div></div>
+        <div className="sidebar-bottom">{['company_admin','super_admin'].includes(user?.role ?? '') && <button className="nav-item" onClick={() => setActive(user?.role === 'super_admin' ? 'System settings' : 'Settings')}><Settings2 size={17} /><span>Settings</span></button>}<div className="profile"><div className="avatar avatar-indigo">{user?.name.split(/\s+/).map((part) => part[0]).slice(0, 2).join('') ?? '—'}</div><span className="profile-copy"><strong>{user?.name ?? 'Not signed in'}</strong><small>{user?.role?.replace('_', ' ') ?? 'Live workspace'}</small></span>{user ? <button className="profile-signout" onClick={() => { window.dispatchEvent(new Event('worksphere:clerk-signout')); if(apiBase) void fetch(`${apiBase}/api/auth/logout`, { method: 'POST', credentials: 'include' }).catch(() => undefined); localStorage.removeItem('worksphere_access_token'); localStorage.removeItem('worksphere_user'); setUser(null); setConnected(false); setSummaryLoaded(false); setSummary(emptySummary); setActive('Overview'); }}>Sign out</button> : <MoreHorizontal size={18} />}</div></div>
       </aside>
       {mobileOpen && <button className="scrim" onClick={() => setMobileOpen(false)} aria-label="Close navigation" />}
 
@@ -204,27 +222,52 @@ function App() {
           {!connected && <div className="connect-banner"><Sparkles size={16} /><span>{apiBase ? 'Sign in to load live workspace records.' : 'Live API is not configured for this deployment.'}</span><button onClick={() => setShowLogin(true)}>{apiBase ? 'Sign in' : 'Setup guide'} <ChevronRight size={14} /></button></div>}
 
           {portalData && active === portalData.title ? <PortalHome data={portalData} /> : active === 'Overview' ? <>
+          {summaryLoaded ? <>
           <section className="stats-grid">
-            <StatCard icon={<BriefcaseBusiness size={17} />} label="Total clients" value={summary.clients} change="12%" trend="up" foot="vs. last month" tone="lavender" />
-            <StatCard icon={<Users size={17} />} label="Team members" value={summary.employees} change="4%" trend="up" foot="vs. last month" tone="blue-tint" />
-            <StatCard icon={<FolderKanban size={17} />} label="Active projects" value={summary.activeProjects} change="2" trend="up" foot="from last month" tone="mint" />
-            <StatCard icon={<CircleCheck size={17} />} label="Tasks to complete" value={summary.pendingTasks} change={`${summary.overdueTasks} overdue`} trend="down" foot="need your attention" tone="peach-tint" />
+            <StatCard icon={<BriefcaseBusiness size={17} />} label="Total clients" value={summary.clients} foot="Live workspace records" tone="lavender" />
+            <StatCard icon={<Users size={17} />} label="Team members" value={summary.employees} foot="Live workspace records" tone="blue-tint" />
+            <StatCard icon={<FolderKanban size={17} />} label="Active projects" value={summary.activeProjects} foot="Live workspace records" tone="mint" />
+            <StatCard icon={<CircleCheck size={17} />} label="Tasks to complete" value={summary.pendingTasks} foot={`${summary.overdueTasks} overdue`} tone="peach-tint" />
           </section>
 
-          <section className="dashboard-grid"><article className="panel progress-panel"><div className="panel-heading"><div><h2>Project activity</h2><p>Tasks completed across your workspace</p></div><button className="select-button">This year <ChevronDown size={14} /></button></div><div className="chart-legend"><span><i className="legend-dot indigo-dot" />Projects</span><span><i className="legend-dot blue-dot" />Tasks completed</span></div><div className="chart-wrap"><Suspense fallback={<div className="chart-loading">Loading chart…</div>}><ActivityChart data={summary.projectTrend} /></Suspense></div></article>
+          <section className="dashboard-grid"><article className="panel progress-panel"><div className="panel-heading"><div><h2>Project activity</h2><p>Tasks completed across your workspace</p></div><button className="select-button">This year <ChevronDown size={14} /></button></div><div className="chart-legend"><span><i className="legend-dot indigo-dot" />Projects</span><span><i className="legend-dot blue-dot" />Tasks completed</span></div><div className="chart-wrap"><Suspense fallback={<div className="chart-loading">Loading chart…</div>}><ActivityChart data={summary.projectTrend} connected={connected} /></Suspense></div></article>
 
-            <article className="panel attendance-panel"><div className="panel-heading"><div><h2>Today’s attendance</h2><p>Employee check-in overview</p></div><button className="more-button" aria-label="More attendance options"><MoreHorizontal size={19} /></button></div><div className="attendance-total"><div className="attendance-ring"><div><strong>{summary.attendanceRate}%</strong><small>attendance</small></div></div><div className="attendance-count"><span><i className="legend-dot indigo-dot" />Present <strong>{summary.presentToday}</strong></span><span><i className="legend-dot gray-dot" />Not checked in <strong>{Math.max(0, summary.employees - summary.presentToday)}</strong></span></div></div><div className="attendance-foot"><span><Clock3 size={15} />Updated just now</span><button onClick={() => setActive('Attendance')}>View attendance <ChevronRight size={14} /></button></div></article>
+            <article className="panel attendance-panel"><div className="panel-heading"><div><h2>Today’s attendance</h2><p>Employee check-in overview</p></div><button className="more-button" aria-label="More attendance options"><MoreHorizontal size={19} /></button></div><div className="attendance-total"><div className="attendance-ring"><div><strong>{summary.attendanceRate}%</strong><small>attendance</small></div></div><div className="attendance-count"><span><i className="legend-dot indigo-dot" />Present <strong>{summary.presentToday}</strong></span><span><i className="legend-dot gray-dot" />Not checked in <strong>{Math.max(0, summary.employees - summary.presentToday)}</strong></span></div></div><div className="attendance-foot"><span><Clock3 size={15} />Live attendance records</span><button onClick={() => setActive('Attendance')}>View attendance <ChevronRight size={14} /></button></div></article>
           </section>
 
           <section className="lower-grid"><article className="panel task-panel"><div className="panel-heading task-heading"><div><h2>Tasks that need attention</h2><p>Your team’s latest tasks and updates</p></div><div className="task-controls"><button className="select-button">All projects <ChevronDown size={14} /></button><button className="text-action" onClick={() => setActive('My tasks')}>View all <ChevronRight size={14} /></button></div></div><div className="task-table-wrap"><table className="task-table"><thead><tr><th>Task</th><th>Assignee</th><th>Due date</th><th>Priority</th><th>Status</th><th /></tr></thead><tbody>{filteredTasks.map((task) => <tr key={task.id}><td><div className="task-name"><span className="task-check"><Check size={12} /></span><span><strong>{task.title}</strong><small>{task.project}</small></span></div></td><td><div className="assignee"><div className={`avatar avatar-${task.color}`}>{task.initials}</div>{task.assignee}</div></td><td className={task.due === 'Today' ? 'due-today' : ''}>{task.due}</td><td><span className={`priority priority-${task.priority.toLowerCase()}`}><i />{task.priority}</span></td><td><span className={`status status-${task.status.toLowerCase().replace(' ', '-')}`}>{task.status}</span></td><td><button className="row-more" aria-label="Task options"><MoreHorizontal size={17} /></button></td></tr>)}</tbody></table>{filteredTasks.length === 0 && <div className="empty-state"><Search size={19} /><strong>No tasks found</strong><span>Try another search term.</span></div>}</div></article>
 
             <article className="panel workload-panel"><div className="panel-heading"><div><h2>Team workload</h2><p>Tasks assigned this week</p></div><button className="more-button" aria-label="More workload options"><MoreHorizontal size={19} /></button></div><div className="workload-list">{summary.workload.map((person) => <div className="workload-row" key={person.name}><div className={`avatar avatar-${person.color}`}>{person.initials}</div><div className="workload-info"><div className="workload-label"><span><strong>{person.name}</strong><small>{person.role}</small></span><b>{person.done}/{person.total}</b></div><div className="progress-track"><i style={{ width: `${(person.done / person.total) * 100}%` }} /></div></div></div>)}</div><button className="workload-link" onClick={() => setActive('People')}>See team workload <ChevronRight size={14} /></button></article></section>
 
-          <footer className="page-footer"><span><span className="footer-dot" />All systems operational</span><span>Last synced a moment ago</span></footer>
-          </> : active === 'Clients' ? <ClientsPage apiBase={apiBase} signedIn={connected} onSignIn={() => setShowLogin(true)} /> : active === 'Projects' ? <ProjectsPage apiBase={apiBase} signedIn={connected} onSignIn={() => setShowLogin(true)} /> : active === 'People' || active === 'Team members' ? <EmployeesPage apiBase={apiBase} signedIn={connected} onSignIn={() => setShowLogin(true)} /> : active === 'My tasks' ? <TasksPage apiBase={apiBase} signedIn={connected} employeeMode={user?.role === 'employee'} onSignIn={() => setShowLogin(true)} /> : active === 'My projects' ? <ClientPortalPage apiBase={apiBase} signedIn={connected} onSignIn={() => setShowLogin(true)} /> : active === 'Calendar' ? <CalendarPage apiBase={apiBase} signedIn={connected} canSchedule={['company_admin','project_manager','team_leader'].includes(user?.role ?? '')} onSignIn={() => setShowLogin(true)} /> : active === 'Attendance' ? <AttendancePage apiBase={apiBase} signedIn={connected} employeeMode={user?.role === 'employee'} onSignIn={() => setShowLogin(true)} /> : active === 'Reports' ? <ReportsPage apiBase={apiBase} /> : active === 'Resource planning' ? <ResourcePlanningPage apiBase={apiBase} /> : active === 'AI assistant' ? <AIProjectAssistantPage apiBase={apiBase} /> : active === 'Time tracking' ? <TimeTrackingPage apiBase={apiBase} signedIn={connected} employeeMode={user?.role === 'employee'} onSignIn={() => setShowLogin(true)} /> : active === 'Billing' ? <BillingPage apiBase={apiBase} signedIn={connected} role={user?.role ?? ''} onSignIn={() => window.location.assign('/sign-in')} /> : active === 'Goals & OKRs' ? <GoalsPage apiBase={apiBase} signedIn={connected} onSignIn={() => setShowLogin(true)} /> : active === 'Automation' ? <AutomationPage apiBase={apiBase} signedIn={connected} onSignIn={() => setShowLogin(true)} /> : active === 'Approvals' && user?.role === 'team_leader' ? <PortalHome data={portalData} section={active} /> : active === 'Approvals' || active === 'My leave' ? <LeavePage apiBase={apiBase} signedIn={connected} employeeMode={user?.role === 'employee'} onSignIn={() => setShowLogin(true)} /> : ['Risks','Issues','Documents','Forms','Assigned forms'].includes(active) ? <EnterpriseModulesPage apiBase={apiBase} section={active} /> : portalData ? <PortalHome data={portalData} section={active} /> : <section className="module-placeholder panel"><div className="module-icon"><Sparkles size={20} /></div><p className="eyebrow">WORKSPACE MODULE</p><h2>{active}</h2><p>Live portal data appears here when this module has records. This view uses the authenticated workspace data.</p><button className="primary-button" onClick={() => setActive(portalData?.title ?? 'Overview')}>Back to dashboard <ChevronRight size={15} /></button></section>}
+          <footer className="page-footer"><span><span className="footer-dot" />Live database records</span><span>Dashboard data loaded</span></footer>
+          </> : <section className="module-placeholder panel"><div className="module-icon"><CircleAlert size={20} /></div><h2>Dashboard data unavailable</h2><p>Live workspace statistics are shown after the authenticated database query succeeds.</p></section>}
+          </> :
+          user?.role === 'super_admin' && ['Users', 'Admins', 'Projects', 'Roles & permissions', 'System settings', 'Audit logs', 'Global reports', 'Notifications'].includes(active) ? <SuperAdminPage apiBase={apiBase} section={active} userId={user.id} /> :
+          active === 'Clients' ? <ClientsPage apiBase={apiBase} signedIn={connected} onSignIn={() => setShowLogin(true)} /> :
+          user?.role === 'client' && ['My projects', 'Milestones', 'Approvals', 'Feedback', 'Communication'].includes(active) ? <ClientPortalPage apiBase={apiBase} signedIn={connected} onSignIn={() => setShowLogin(true)} /> :
+          active === 'Team assignment' ? <ProjectTeamAssignmentPage apiBase={apiBase} /> :
+          active === 'Projects' || active === 'Budget' || active === 'Milestones' ? <ProjectsPage apiBase={apiBase} signedIn={connected} onSignIn={() => setShowLogin(true)} /> :
+          active === 'People' || active === 'Team members' ? <EmployeesPage apiBase={apiBase} signedIn={connected} onSignIn={() => setShowLogin(true)} /> :
+          active === 'My tasks' ? <TasksPage apiBase={apiBase} signedIn={connected} employeeMode={user?.role === 'employee'} onSignIn={() => setShowLogin(true)} /> :
+          active === 'Approvals' && user?.role === 'team_leader' ? <TeamApprovalsPage apiBase={apiBase} /> :
+          active === 'My projects' && portalData ? <PortalHome data={portalData} section={active} /> :
+          active === 'Calendar' ? <CalendarPage apiBase={apiBase} signedIn={connected} canSchedule={['company_admin','project_manager','team_leader'].includes(user?.role ?? '')} onSignIn={() => setShowLogin(true)} /> :
+          active === 'Attendance' ? <AttendancePage apiBase={apiBase} signedIn={connected} employeeMode={user?.role === 'employee'} onSignIn={() => setShowLogin(true)} /> :
+          active === 'Reports' ? <ReportsPage apiBase={apiBase} /> :
+          active === 'Resource planning' || active === 'Workload' ? <ResourcePlanningPage apiBase={apiBase} /> :
+          active === 'AI assistant' ? <AIProjectAssistantPage apiBase={apiBase} /> :
+          active === 'Time tracking' ? <TimeTrackingPage apiBase={apiBase} signedIn={connected} employeeMode={user?.role === 'employee'} onSignIn={() => setShowLogin(true)} /> :
+          active === 'Billing' ? <BillingPage apiBase={apiBase} signedIn={connected} role={user?.role ?? ''} onSignIn={() => window.location.assign('/sign-in')} /> :
+          active === 'Goals & OKRs' ? <GoalsPage apiBase={apiBase} signedIn={connected} onSignIn={() => setShowLogin(true)} /> :
+          active === 'Automation' ? <AutomationPage apiBase={apiBase} signedIn={connected} onSignIn={() => setShowLogin(true)} /> :
+          active === 'Approvals' || active === 'My leave' ? <LeavePage apiBase={apiBase} signedIn={connected} employeeMode={user?.role === 'employee'} onSignIn={() => setShowLogin(true)} /> :
+          active === 'Comments' ? <TasksPage apiBase={apiBase} signedIn={connected} employeeMode={user?.role === 'employee'} onSignIn={() => setShowLogin(true)} /> :
+          ['Risks','Issues','Documents','File upload','Forms','Assigned forms'].includes(active) ? <EnterpriseModulesPage apiBase={apiBase} section={active === 'File upload' ? 'Documents' : active} /> :
+          portalData ? <PortalHome data={portalData} section={active} /> :
+          <section className="module-placeholder panel"><div className="module-icon"><Sparkles size={20} /></div><p className="eyebrow">WORKSPACE MODULE</p><h2>{active}</h2><p>Live portal data appears here when this module has records. This view uses the authenticated workspace data.</p><button className="primary-button" onClick={() => setActive(portalData?.title ?? 'Overview')}>Back to dashboard <ChevronRight size={15} /></button></section>}
         </div>
       </main>
-      {showLogin && <LoginDialog apiBase={apiBase} initialMode={authMode} initialToken={authToken} onModeChange={setAuthMode} onClose={() => setShowLogin(false)} onAuthenticated={(data, nextUser) => { setSummary(data); setUser(nextUser); setConnected(true); setPortalData(null); setActive(({ super_admin: 'Global dashboard', project_manager: 'Project dashboard', team_leader: 'Team dashboard', employee: 'My dashboard', client: 'Client dashboard', company_admin: 'Overview' })[nextUser.role]); setShowLogin(false); window.history.replaceState({}, '', location.pathname); }} />}
+      {showLogin && <LoginDialog apiBase={apiBase} initialMode={authMode} initialToken={authToken} onModeChange={setAuthMode} onClose={() => setShowLogin(false)} onAuthenticated={(data, nextUser) => { setSummary(data); setSummaryLoaded(nextUser.role === 'company_admin'); setUser(nextUser); setConnected(true); setPortalData(null); setActive(({ super_admin: 'Global dashboard', project_manager: 'Project dashboard', team_leader: 'Team dashboard', employee: 'My dashboard', client: 'Client dashboard', company_admin: 'Overview' })[nextUser.role]); setShowLogin(false); window.history.replaceState({}, '', location.pathname); }} />}
     </div>
   );
 }
@@ -247,8 +290,8 @@ function PortalHome({ data, section }: { data: any; section?: string }) {
   </div>;
 }
 
-function StatCard({ icon, label, value, change, trend, foot, tone }: { icon: React.ReactNode; label: string; value: number; change: string; trend: 'up' | 'down'; foot: string; tone: string }) {
-  return <article className="stat-card"><div className={`stat-icon ${tone}`}>{icon}</div><div className="stat-label">{label}<button aria-label={`Information about ${label}`}><CircleAlert size={13} /></button></div><div className="stat-bottom"><strong>{value.toLocaleString()}</strong><span className={`stat-change ${trend}`} >{trend === 'up' ? <ArrowUpRight size={14} /> : <ArrowDownRight size={14} />}{change}</span></div><small className="stat-foot">{foot}</small></article>;
+function StatCard({ icon, label, value, foot, tone }: { icon: React.ReactNode; label: string; value: number; foot: string; tone: string }) {
+  return <article className="stat-card"><div className={`stat-icon ${tone}`}>{icon}</div><div className="stat-label">{label}<button aria-label={`Information about ${label}`}><CircleAlert size={13} /></button></div><div className="stat-bottom"><strong>{value.toLocaleString()}</strong></div><small className="stat-foot">{foot}</small></article>;
 }
 
 function LoginDialog({ apiBase, initialMode, initialToken, onModeChange, onClose, onAuthenticated }: { apiBase?: string; initialMode: AuthMode; initialToken: string; onModeChange: (mode: AuthMode) => void; onClose: () => void; onAuthenticated: (data: Summary, user: AppUser) => void }) {
@@ -302,7 +345,7 @@ function LoginDialog({ apiBase, initialMode, initialToken, onModeChange, onClose
         onAuthenticated(emptySummary, result.data.user as AppUser);
         return;
       }
-      if (result.data.user.role !== 'company_admin' && result.data.user.role !== 'super_admin') { onAuthenticated(emptySummary, result.data.user as AppUser); return; }
+      if (result.data.user.role !== 'company_admin') { onAuthenticated(emptySummary, result.data.user as AppUser); return; }
       const dashboard = await fetch(`${apiBase}/api/dashboard/summary`, { headers: { Authorization: `Bearer ${result.data.accessToken}` } });
       const data = await dashboard.json();
       if (!dashboard.ok) throw new Error(data.error ?? 'Could not load workspace data.');

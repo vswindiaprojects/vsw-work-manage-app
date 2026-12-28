@@ -122,8 +122,10 @@ export default function ReportsPage({ apiBase }: { apiBase?: string }) {
     const link = document.createElement('a');
     link.href = url;
     link.download = `${type}-${from}-${to}.${excel ? 'xls' : 'csv'}`;
+    document.body.appendChild(link);
     link.click();
-    URL.revokeObjectURL(url);
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
   return <section className="reports-page">

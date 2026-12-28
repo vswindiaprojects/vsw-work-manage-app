@@ -11,7 +11,7 @@ const portals: Record<string, { title: string; navigation: string[] }> = {
   company_admin: { title: 'Workspace dashboard', navigation: ['Overview', 'Projects', 'My tasks', 'Clients', 'People', 'Resource planning', 'Calendar', 'Risks', 'Issues', 'Documents', 'Forms', 'Approvals', 'Reports', 'AI assistant', 'Settings'] },
   project_manager: { title: 'Project dashboard', navigation: ['Project dashboard', 'Projects', 'My tasks', 'Team assignment', 'Budget', 'Milestones', 'Resource planning', 'Risks', 'Issues', 'Client communication', 'Forms', 'Reports', 'AI assistant'] },
   team_leader: { title: 'Team dashboard', navigation: ['Team dashboard', 'Team members', 'My tasks', 'Workload', 'Resource planning', 'Calendar', 'Approvals', 'Issues', 'Reports', 'AI assistant'] },
-  employee: { title: 'My dashboard', navigation: ['My dashboard', 'My tasks', 'My projects', 'Calendar', 'Time tracking', 'Resource planning', 'Reports', 'AI assistant', 'Inbox', 'Assigned forms'] },
+  employee: { title: 'My dashboard', navigation: ['My dashboard', 'My tasks', 'My projects', 'Calendar', 'Time tracking', 'File upload', 'Comments', 'Resource planning', 'Reports', 'AI assistant', 'Inbox', 'Assigned forms'] },
   client: { title: 'Client dashboard', navigation: ['Client dashboard', 'My projects', 'Milestones', 'Documents', 'Approvals', 'Feedback', 'Communication', 'Reports'] },
 };
 
@@ -28,10 +28,10 @@ router.get('/me', async (req, res, next) => {
       if (!employeeId) return res.status(403).json({ error: 'An active employee record is required for this portal.' });
     }
     if (role === 'client') {
-      const [links] = await pool.execute<RowDataPacket[]>('SELECT id FROM client_users WHERE user_id=? LIMIT 1', [req.user!.id]);
+      const [links] = await pool.execute<RowDataPacket[]>('SELECT client_id FROM client_users WHERE user_id=? AND company_id=? LIMIT 1', [req.user!.id, companyId]);
       if (!links.length) return res.status(403).json({ error: 'This account is not linked to a client record.' });
     }
-    const data: Record<string, unknown> = { role, title: portal.title, navigation: portal.navigation, stats: [], projects: [], tasks: [], milestones: [], risks: [], issues: [], members: [] };
+    const data: Record<string, unknown> = { userId: req.user!.id, role, title: portal.title, navigation: portal.navigation, stats: [], projects: [], tasks: [], milestones: [], risks: [], issues: [], members: [] };
     const projectScope = role === 'project_manager'
       ? 'p.manager_id=?'
       : role === 'team_leader'
@@ -63,7 +63,7 @@ router.get('/me', async (req, res, next) => {
         { label: role === 'client' ? 'Open items' : 'Open tasks', value: Number(taskStats[0]?.open ?? 0) },
         { label: role === 'team_leader' ? 'Awaiting review' : 'Overdue', value: Number(role === 'team_leader' ? taskStats[0]?.awaitingReview : taskStats[0]?.overdue ?? 0) },
       ];
-      const [projects] = await pool.execute<RowDataPacket[]>(`SELECT p.id,p.project_code AS code,p.name,p.status,p.priority,p.start_date AS startDate,p.deadline,p.budget,COUNT(DISTINCT t.id) AS taskCount,COALESCE(SUM(t.status='completed'),0) AS completedTasks FROM projects p LEFT JOIN tasks t ON t.project_id=p.id AND t.company_id=p.company_id WHERE p.company_id=? AND ${projectScope} GROUP BY p.id ORDER BY p.deadline IS NULL,p.deadline LIMIT 100`, [companyId, ...scopeValues]);
+      const [projects] = await pool.execute<RowDataPacket[]>(`SELECT p.id,p.project_code AS code,p.name,p.status,p.priority,p.start_date AS startDate,p.deadline,p.budget,COUNT(DISTINCT CASE WHEN t.status<>'cancelled' THEN t.id END) AS taskCount,COUNT(DISTINCT CASE WHEN t.status='completed' THEN t.id END) AS completedTasks FROM projects p LEFT JOIN tasks t ON t.project_id=p.id AND t.company_id=p.company_id WHERE p.company_id=? AND ${projectScope} GROUP BY p.id ORDER BY p.deadline IS NULL,p.deadline LIMIT 100`, [companyId, ...scopeValues]);
       data.projects = projects.map((p) => ({ ...p, progress: Number(p.taskCount) ? Math.round(Number(p.completedTasks) * 100 / Number(p.taskCount)) : 0 }));
       const [tasks] = await pool.execute<RowDataPacket[]>(`SELECT t.id,t.project_id AS projectId,t.title,t.status,t.priority,t.due_date AS dueDate,p.name AS projectName FROM tasks t JOIN projects p ON p.id=t.project_id AND p.company_id=t.company_id WHERE t.company_id=? AND ${taskScope} ORDER BY t.due_date IS NULL,t.due_date LIMIT 30`, [companyId, ...taskValues]);
       data.tasks = tasks;
@@ -79,7 +79,13 @@ router.get('/me', async (req, res, next) => {
           data.resources = resources;
         }
         if (role === 'team_leader') {
-          const [approvals] = await pool.execute<RowDataPacket[]>('SELECT a.id,a.title,a.entity_type AS entityType,a.status,a.created_at AS createdAt FROM approvals a JOIN approval_steps s ON s.approval_id=a.id WHERE a.company_id=? AND a.status=\'pending\' AND (s.approver_user_id=? OR s.approver_role=\'team_leader\') ORDER BY a.created_at DESC LIMIT 100', [companyId, req.user!.id]);
+          const [approvals] = await pool.execute<RowDataPacket[]>(`SELECT t.id,t.id AS taskId,t.title,t.project_id AS projectId,
+            p.name AS projectName,t.status,'task' AS entityType,t.updated_at AS submittedAt
+            FROM tasks t JOIN projects p ON p.id=t.project_id AND p.company_id=t.company_id
+            WHERE t.company_id=? AND t.status='under_review'
+              AND EXISTS (SELECT 1 FROM task_assignees ta JOIN employees e ON e.id=ta.employee_id AND e.company_id=t.company_id
+                WHERE ta.task_id=t.id AND e.manager_id=?)
+            ORDER BY t.updated_at DESC LIMIT 100`, [companyId, employeeId]);
           data.approvals = approvals;
         }
       }

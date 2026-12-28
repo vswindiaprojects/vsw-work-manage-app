@@ -20,7 +20,8 @@ async function authorizedContext(actor: User, reportMonth?: string) {
   }
   const monthStart = reportMonth ? `${reportMonth}-01` : '';
   const monthEnd = reportMonth ? new Date(Date.UTC(Number(reportMonth.slice(0,4)), Number(reportMonth.slice(5,7)), 0)).toISOString().slice(0,10) : '';
-  const [candidateProjects] = await pool.execute<RowDataPacket[]>(`SELECT p.id,p.name,p.status,p.priority,p.deadline,p.budget,
+  const budgetProjection = actor.role === 'client' ? '' : ',p.budget';
+  const [candidateProjects] = await pool.execute<RowDataPacket[]>(`SELECT p.id,p.name,p.status,p.priority,p.deadline${budgetProjection},
     COUNT(DISTINCT t.id) AS taskCount,
     COUNT(DISTINCT CASE WHEN t.status='completed' THEN t.id END) AS completedTasks,
     COUNT(DISTINCT CASE WHEN t.status NOT IN ('completed','cancelled') AND t.due_date<CURRENT_DATE THEN t.id END) AS overdueTasks
@@ -38,14 +39,18 @@ async function authorizedContext(actor: User, reportMonth?: string) {
     WHERE t.company_id=? AND t.project_id IN (${inProjects}) AND t.due_date<CURRENT_DATE AND t.status NOT IN ('completed','cancelled')
     ${reportMonth ? 'AND t.due_date BETWEEN ? AND ?' : ''}
     ORDER BY t.due_date LIMIT 100`, [actor.companyId,...projectIds,...(reportMonth ? [monthStart,monthEnd] : [])]);
-  const [riskRows] = await pool.execute<RowDataPacket[]>(`SELECT p.name AS project,r.title,r.category,r.probability,r.impact,r.severity,r.status,r.due_date AS dueDate
-    FROM risks r JOIN projects p ON p.id=r.project_id WHERE r.company_id=? AND r.project_id IN (${inProjects}) AND r.status<>'closed'
-    ${reportMonth ? 'AND r.updated_at>=? AND r.updated_at<DATE_ADD(?,INTERVAL 1 DAY)' : ''}
-    ORDER BY FIELD(r.severity,'critical','high','medium','low'),r.due_date LIMIT 100`, [actor.companyId,...projectIds,...(reportMonth ? [monthStart,monthEnd] : [])]);
-  const [issueRows] = await pool.execute<RowDataPacket[]>(`SELECT p.name AS project,i.title,i.priority,i.severity,i.status,i.due_date AS dueDate
-    FROM issues i JOIN projects p ON p.id=i.project_id WHERE i.company_id=? AND i.project_id IN (${inProjects}) AND i.status NOT IN ('resolved','closed')
-    ${reportMonth ? 'AND i.updated_at>=? AND i.updated_at<DATE_ADD(?,INTERVAL 1 DAY)' : ''}
-    ORDER BY FIELD(i.priority,'urgent','high','medium','low'),i.due_date LIMIT 100`, [actor.companyId,...projectIds,...(reportMonth ? [monthStart,monthEnd] : [])]);
+  let riskRows: RowDataPacket[] = [];
+  let issueRows: RowDataPacket[] = [];
+  if (actor.role !== 'client') {
+    [riskRows] = await pool.execute<RowDataPacket[]>(`SELECT p.name AS project,r.title,r.category,r.probability,r.impact,r.severity,r.status,r.due_date AS dueDate
+      FROM risks r JOIN projects p ON p.id=r.project_id WHERE r.company_id=? AND r.project_id IN (${inProjects}) AND r.status<>'closed'
+      ${reportMonth ? 'AND r.updated_at>=? AND r.updated_at<DATE_ADD(?,INTERVAL 1 DAY)' : ''}
+      ORDER BY FIELD(r.severity,'critical','high','medium','low'),r.due_date LIMIT 100`, [actor.companyId,...projectIds,...(reportMonth ? [monthStart,monthEnd] : [])]);
+    [issueRows] = await pool.execute<RowDataPacket[]>(`SELECT p.name AS project,i.title,i.priority,i.severity,i.status,i.due_date AS dueDate
+      FROM issues i JOIN projects p ON p.id=i.project_id WHERE i.company_id=? AND i.project_id IN (${inProjects}) AND i.status NOT IN ('resolved','closed')
+      ${reportMonth ? 'AND i.updated_at>=? AND i.updated_at<DATE_ADD(?,INTERVAL 1 DAY)' : ''}
+      ORDER BY FIELD(i.priority,'urgent','high','medium','low'),i.due_date LIMIT 100`, [actor.companyId,...projectIds,...(reportMonth ? [monthStart,monthEnd] : [])]);
+  }
   let workload: RowDataPacket[] = [];
   if (actor.role !== 'client') {
     let employeeScope = '';
@@ -68,19 +73,18 @@ async function authorizedContext(actor: User, reportMonth?: string) {
       COUNT(DISTINCT CASE WHEN t.status='completed' THEN t.id END) AS completedTasks,
       COALESCE(c.weekly_capacity_hours,40) AS weeklyCapacityHours,
       COALESCE((SELECT SUM(ra.allocated_hours_per_week) FROM resources r JOIN resource_allocations ra ON ra.resource_id=r.id
-        WHERE r.employee_id=e.id AND ra.start_date<=CURRENT_DATE AND ra.end_date>=CURRENT_DATE),0) AS allocatedHours
+        WHERE r.employee_id=e.id AND ra.project_id IN (${inProjects}) AND ra.start_date<=CURRENT_DATE AND ra.end_date>=CURRENT_DATE),0) AS allocatedHours
       FROM employees e JOIN users u ON u.id=e.user_id LEFT JOIN employee_resource_capacity c ON c.employee_id=e.id
       LEFT JOIN task_assignees ta ON ta.employee_id=e.id LEFT JOIN tasks t ON t.id=ta.task_id AND t.project_id IN (${inProjects})
       WHERE e.company_id=?${employeeScope} GROUP BY e.id ORDER BY activeTasks DESC LIMIT 100`,
-    [...projectIds, actor.companyId, ...values.slice(1 + projectIds.length)]);
+    [...projectIds, ...projectIds, actor.companyId, ...values.slice(1 + projectIds.length)]);
   }
   return {
     reportMonth: reportMonth ?? null,
     projects: projects.map(({ name, status, priority, deadline, budget, taskCount, completedTasks, overdueTasks: lateCount }) =>
-      ({ name, status, priority, deadline, budget, taskCount, completedTasks, overdueTasks: lateCount })),
+      ({ name, status, priority, deadline, ...(actor.role === 'client' ? {} : { budget }), taskCount, completedTasks, overdueTasks: lateCount })),
     overdueTasks,
-    risks: riskRows,
-    issues: issueRows,
+    ...(actor.role === 'client' ? {} : { risks: riskRows, issues: issueRows }),
     workload,
   };
 }

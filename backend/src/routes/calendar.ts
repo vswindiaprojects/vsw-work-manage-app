@@ -8,25 +8,70 @@ import { authenticate } from '../middleware/auth.js';
 const router = Router(); router.use(authenticate);
 const input = z.object({ title: z.string().trim().min(2).max(180), description: z.string().trim().max(4000).nullable().optional(), eventType: z.enum(['meeting','schedule']).default('meeting'), startsAt: z.iso.datetime({ offset: true }), endsAt: z.iso.datetime({ offset: true }), location: z.string().trim().max(255).nullable().optional(), projectId: z.number().int().positive().nullable().optional(), taskId: z.number().int().positive().nullable().optional(), ownerUserId: z.number().int().positive().nullable().optional(), clientVisible: z.boolean().default(false) });
 function scope(req: Request, res: Response) { if (!req.user?.companyId || !['company_admin','project_manager','team_leader','employee'].includes(req.user.role)) { res.status(403).json({ error: 'Calendar is not available to this account.' }); return null; } return req.user.companyId; }
-function eventScope(req: Request) { if (req.user?.role === 'company_admin') return { sql: '', values: [] as number[] }; if (req.user?.role === 'employee') return { sql: ' AND (ce.owner_user_id=? OR EXISTS (SELECT 1 FROM task_assignees ta JOIN employees e ON e.id=ta.employee_id WHERE ta.task_id=ce.task_id AND e.user_id=?))', values: [req.user.id, req.user.id] }; return { sql: ' AND (ce.created_by=? OR ce.owner_user_id=? OR EXISTS (SELECT 1 FROM projects p WHERE p.id=ce.project_id AND (p.manager_id=(SELECT id FROM employees WHERE user_id=? AND company_id=? LIMIT 1) OR EXISTS (SELECT 1 FROM project_members pm JOIN employees e ON e.id=pm.employee_id WHERE pm.project_id=p.id AND e.user_id=?))))', values: [req.user?.id ?? 0, req.user?.id ?? 0, req.user?.id ?? 0, req.user?.companyId ?? 0, req.user?.id ?? 0] }; }
+function eventScope(req: Request) {
+  const userId = req.user?.id ?? 0;
+  const companyId = req.user?.companyId ?? 0;
+  if (req.user?.role === 'company_admin') return { sql: '', values: [] as number[] };
+  if (req.user?.role === 'employee') return {
+    sql: ' AND (ce.owner_user_id=? OR EXISTS (SELECT 1 FROM task_assignees ta JOIN employees e ON e.id=ta.employee_id WHERE ta.task_id=ce.task_id AND e.user_id=?))',
+    values: [userId, userId],
+  };
+  if (req.user?.role === 'team_leader') return {
+    sql: ` AND (ce.created_by=? OR ce.owner_user_id=? OR EXISTS (
+      SELECT 1 FROM projects p JOIN project_members pm ON pm.project_id=p.id
+      JOIN employees e ON e.id=pm.employee_id AND e.company_id=p.company_id
+      WHERE p.id=ce.project_id AND e.manager_id=(SELECT id FROM employees WHERE user_id=? AND company_id=p.company_id LIMIT 1)
+    ))`,
+    values: [userId, userId, userId],
+  };
+  return {
+    sql: ' AND (ce.created_by=? OR ce.owner_user_id=? OR EXISTS (SELECT 1 FROM projects p WHERE p.id=ce.project_id AND (p.manager_id=(SELECT id FROM employees WHERE user_id=? AND company_id=? LIMIT 1) OR EXISTS (SELECT 1 FROM project_members pm JOIN employees e ON e.id=pm.employee_id WHERE pm.project_id=p.id AND e.user_id=?))))',
+    values: [userId, userId, userId, companyId, userId],
+  };
+}
 
 router.get('/', async (req, res, next) => {
   const companyId = scope(req, res); if (!companyId) return;
   const from = String(req.query.from ?? '').slice(0, 10); const to = String(req.query.to ?? '').slice(0, 10);
   if (!z.iso.date().safeParse(from).success || !z.iso.date().safeParse(to).success || from > to) return res.status(400).json({ error: 'Provide a valid calendar date range.' });
   try {
-    const taskFilter = req.user?.role === 'employee' ? ' AND EXISTS (SELECT 1 FROM task_assignees ta JOIN employees e ON e.id=ta.employee_id WHERE ta.task_id=t.id AND e.user_id=?)' : req.user?.role === 'company_admin' ? '' : ' AND EXISTS (SELECT 1 FROM projects p WHERE p.id=t.project_id AND (p.manager_id=(SELECT id FROM employees WHERE user_id=? AND company_id=? LIMIT 1) OR EXISTS (SELECT 1 FROM project_members pm JOIN employees e ON e.id=pm.employee_id WHERE pm.project_id=p.id AND e.user_id=?)))';
-    const projectFilter = req.user?.role === 'employee' ? ' AND EXISTS (SELECT 1 FROM project_members pm JOIN employees e ON e.id=pm.employee_id WHERE pm.project_id=p.id AND e.user_id=?)' : req.user?.role === 'company_admin' ? '' : ' AND (p.manager_id=(SELECT id FROM employees WHERE user_id=? AND company_id=? LIMIT 1) OR EXISTS (SELECT 1 FROM project_members pm JOIN employees e ON e.id=pm.employee_id WHERE pm.project_id=p.id AND e.user_id=?))';
+    const taskFilter = req.user?.role === 'employee'
+      ? ' AND EXISTS (SELECT 1 FROM task_assignees ta JOIN employees e ON e.id=ta.employee_id WHERE ta.task_id=t.id AND e.user_id=?)'
+      : req.user?.role === 'team_leader'
+        ? ' AND EXISTS (SELECT 1 FROM task_assignees ta JOIN employees e ON e.id=ta.employee_id AND e.company_id=t.company_id WHERE ta.task_id=t.id AND e.manager_id=(SELECT id FROM employees WHERE user_id=? AND company_id=t.company_id LIMIT 1))'
+        : req.user?.role === 'company_admin' ? ''
+          : ' AND EXISTS (SELECT 1 FROM projects p WHERE p.id=t.project_id AND (p.manager_id=(SELECT id FROM employees WHERE user_id=? AND company_id=? LIMIT 1) OR EXISTS (SELECT 1 FROM project_members pm JOIN employees e ON e.id=pm.employee_id WHERE pm.project_id=p.id AND e.user_id=?)))';
+    const projectFilter = req.user?.role === 'employee'
+      ? ' AND (EXISTS (SELECT 1 FROM project_members pm JOIN employees e ON e.id=pm.employee_id WHERE pm.project_id=p.id AND e.user_id=?) OR EXISTS (SELECT 1 FROM tasks t JOIN task_assignees ta ON ta.task_id=t.id JOIN employees e ON e.id=ta.employee_id WHERE t.project_id=p.id AND e.user_id=?))'
+      : req.user?.role === 'team_leader'
+        ? ' AND EXISTS (SELECT 1 FROM project_members pm JOIN employees e ON e.id=pm.employee_id AND e.company_id=p.company_id WHERE pm.project_id=p.id AND e.manager_id=(SELECT id FROM employees WHERE user_id=? AND company_id=p.company_id LIMIT 1))'
+        : req.user?.role === 'company_admin' ? ''
+          : ' AND (p.manager_id=(SELECT id FROM employees WHERE user_id=? AND company_id=? LIMIT 1) OR EXISTS (SELECT 1 FROM project_members pm JOIN employees e ON e.id=pm.employee_id WHERE pm.project_id=p.id AND e.user_id=?))';
     const event = eventScope(req); const events: any[] = [];
     const [custom] = await pool.execute<RowDataPacket[]>(`SELECT ce.id, ce.title, ce.description, ce.event_type AS eventType, ce.starts_at AS startsAt, ce.ends_at AS endsAt, ce.location, ce.project_id AS projectId, ce.task_id AS taskId, ce.owner_user_id AS ownerUserId, ce.client_visible AS clientVisible, ce.created_by AS createdBy, p.name AS projectName, t.title AS taskTitle, 'scheduled' AS status FROM calendar_events ce LEFT JOIN projects p ON p.id=ce.project_id LEFT JOIN tasks t ON t.id=ce.task_id WHERE ce.company_id=? AND ce.starts_at < DATE_ADD(?, INTERVAL 1 DAY) AND ce.ends_at >= ?${event.sql} ORDER BY ce.starts_at`, [companyId, to, from, ...event.values]);
     events.push(...custom.map((row) => ({ ...row, type: row.eventType, date: row.startsAt })));
-    const taskValues: any[] = [companyId, from, to]; if (req.user?.role === 'employee') taskValues.push(req.user!.id); else if (req.user?.role !== 'company_admin') taskValues.push(req.user!.id, companyId, req.user!.id);
+    const taskValues: any[] = [companyId, from, to]; if (req.user?.role === 'employee') taskValues.push(req.user!.id); else if (req.user?.role === 'team_leader') taskValues.push(req.user!.id); else if (req.user?.role !== 'company_admin') taskValues.push(req.user!.id, companyId, req.user!.id);
     const [tasks] = await pool.execute<RowDataPacket[]>(`SELECT t.id, t.title, t.due_date AS date, t.status, t.priority, t.project_id AS projectId, p.name AS projectName, 'task' AS type FROM tasks t JOIN projects p ON p.id=t.project_id WHERE t.company_id=? AND t.due_date BETWEEN ? AND ? AND t.status NOT IN ('completed','cancelled')${taskFilter} ORDER BY t.due_date`, taskValues);
     events.push(...tasks);
-    const projectValues: any[] = [companyId, from, to]; if (req.user?.role === 'employee') projectValues.push(req.user!.id); else if (req.user?.role !== 'company_admin') projectValues.push(req.user!.id, companyId, req.user!.id);
+    const projectValues: any[] = [companyId, from, to]; if (req.user?.role === 'employee') projectValues.push(req.user!.id, req.user!.id); else if (req.user?.role === 'team_leader') projectValues.push(req.user!.id); else if (req.user?.role !== 'company_admin') projectValues.push(req.user!.id, companyId, req.user!.id);
     const [projects] = await pool.execute<RowDataPacket[]>(`SELECT p.id, p.name AS title, p.deadline AS date, p.status, p.priority, p.id AS projectId, p.name AS projectName, 'project' AS type FROM projects p WHERE p.company_id=? AND p.deadline BETWEEN ? AND ? AND p.status NOT IN ('completed','cancelled')${projectFilter} ORDER BY p.deadline`, projectValues);
     events.push(...projects);
-    const [milestones] = await pool.execute<RowDataPacket[]>(`SELECT m.id, m.name AS title, m.due_date AS date, m.status, m.project_id AS projectId, p.name AS projectName, 'milestone' AS type FROM milestones m JOIN projects p ON p.id=m.project_id WHERE m.company_id=? AND m.due_date BETWEEN ? AND ? AND m.status<>'completed'${req.user?.role === 'company_admin' ? '' : req.user?.role === 'employee' ? ' AND EXISTS (SELECT 1 FROM project_members pm JOIN employees e ON e.id=pm.employee_id WHERE pm.project_id=p.id AND e.user_id=?)' : ' AND (p.manager_id=(SELECT id FROM employees WHERE user_id=? AND company_id=? LIMIT 1) OR EXISTS (SELECT 1 FROM project_members pm JOIN employees e ON e.id=pm.employee_id WHERE pm.project_id=p.id AND e.user_id=?))'} ORDER BY m.due_date`, req.user?.role === 'company_admin' ? [companyId, from, to] : req.user?.role === 'employee' ? [companyId, from, to, req.user.id] : [companyId, from, to, req.user?.id ?? 0, companyId, req.user?.id ?? 0]);
+    const milestoneScope = req.user?.role === 'company_admin' ? '' : req.user?.role === 'employee'
+      ? ' AND (EXISTS (SELECT 1 FROM project_members pm JOIN employees e ON e.id=pm.employee_id WHERE pm.project_id=p.id AND e.user_id=?) OR EXISTS (SELECT 1 FROM tasks t JOIN task_assignees ta ON ta.task_id=t.id JOIN employees e ON e.id=ta.employee_id WHERE t.project_id=p.id AND e.user_id=?))'
+      : req.user?.role === 'team_leader'
+        ? ' AND EXISTS (SELECT 1 FROM project_members pm JOIN employees e ON e.id=pm.employee_id AND e.company_id=p.company_id WHERE pm.project_id=p.id AND e.manager_id=(SELECT id FROM employees WHERE user_id=? AND company_id=p.company_id LIMIT 1))'
+        : ' AND (p.manager_id=(SELECT id FROM employees WHERE user_id=? AND company_id=? LIMIT 1) OR EXISTS (SELECT 1 FROM project_members pm JOIN employees e ON e.id=pm.employee_id WHERE pm.project_id=p.id AND e.user_id=?))';
+    const milestoneValues: (number | string)[] = [companyId, from, to];
+    if (req.user?.role === 'employee') milestoneValues.push(req.user.id, req.user.id);
+    else if (req.user?.role === 'team_leader') milestoneValues.push(req.user.id);
+    else if (req.user?.role !== 'company_admin') milestoneValues.push(req.user?.id ?? 0, companyId, req.user?.id ?? 0);
+    const [milestones] = await pool.execute<RowDataPacket[]>(
+      `SELECT m.id,m.name AS title,m.due_date AS date,m.status,m.project_id AS projectId,p.name AS projectName,'milestone' AS type
+       FROM milestones m JOIN projects p ON p.id=m.project_id
+       WHERE m.company_id=? AND m.due_date BETWEEN ? AND ? AND m.status<>'completed'${milestoneScope}
+       ORDER BY m.due_date`,
+      milestoneValues,
+    );
     events.push(...milestones);
     const [holidays] = await pool.execute<RowDataPacket[]>('SELECT id, name AS title, holiday_date AS date, "holiday" AS type FROM holidays WHERE company_id=? AND holiday_date BETWEEN ? AND ? ORDER BY holiday_date', [companyId, from, to]); events.push(...holidays);
     return res.json({ data: events.sort((a, b) => String(a.date ?? a.startsAt).localeCompare(String(b.date ?? b.startsAt))) });

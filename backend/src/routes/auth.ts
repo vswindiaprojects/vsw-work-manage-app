@@ -6,6 +6,7 @@ import jwt from 'jsonwebtoken';
 import { z } from 'zod';
 import { pool } from '../db/pool.js';
 import { requiredSecret } from '../middleware/auth.js';
+import { bootstrapWorkspace } from '../services/workspaceBootstrap.js';
 
 const router = Router();
 const loginSchema = z.object({ email: z.email().max(254), password: z.string().min(1).max(200) });
@@ -74,12 +75,13 @@ router.post('/login', async (req, res, next) => {
   if (!parsed.success) return res.status(400).json({ error: 'Enter a valid email and password.' });
   try {
     const [rows] = await pool.execute<any[]>(
-      'SELECT id, company_id, email, password_hash, full_name, role, status FROM users WHERE email = ? LIMIT 1',
+      `SELECT u.id,u.company_id,u.email,u.password_hash,u.full_name,u.role,u.status,c.status AS company_status
+       FROM users u LEFT JOIN companies c ON c.id=u.company_id WHERE u.email=? LIMIT 1`,
       [parsed.data.email.toLowerCase()],
     );
     const user = rows[0];
     const passwordMatches = user ? await bcrypt.compare(parsed.data.password, user.password_hash) : false;
-    if (!user || !passwordMatches || user.status !== 'active') {
+    if (!user || !passwordMatches || user.status !== 'active' || (user.company_id && user.company_status !== 'active')) {
       return res.status(401).json({ error: 'Email or password is incorrect.' });
     }
     await pool.execute('UPDATE users SET last_login_at=UTC_TIMESTAMP() WHERE id=?', [user.id]);
@@ -114,7 +116,9 @@ router.post('/clerk/exchange', async (req, res, next) => {
       try {
         await connection.beginTransaction();
         const baseSlug = companyName.data.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 80) || 'workspace';
-        const [company] = await connection.execute<any>('INSERT INTO companies (name,slug) VALUES (?,?)', [companyName.data, `${baseSlug}-${randomBytes(4).toString('hex')}`]);
+        const companySlug = `${baseSlug}-${randomBytes(4).toString('hex')}`;
+        const [company] = await connection.execute<any>('INSERT INTO companies (name,slug) VALUES (?,?)', [companyName.data, companySlug]);
+        await bootstrapWorkspace(connection, Number(company.insertId), companyName.data, companySlug);
         const passwordHash = await bcrypt.hash(randomBytes(48).toString('base64url'), 12);
         const fullName = [clerkUser.firstName, clerkUser.lastName].filter(Boolean).join(' ') || primaryEmail.split('@')[0];
         const [created] = await connection.execute<any>(`INSERT INTO users (company_id,email,password_hash,full_name,role,status,clerk_user_id)
@@ -152,7 +156,9 @@ router.post('/register', async (req, res, next) => {
     const [existing] = await connection.execute<any[]>('SELECT id FROM users WHERE email=? LIMIT 1 FOR UPDATE', [email]);
     if (existing.length) { await connection.rollback(); return res.status(409).json({ error: 'An account already exists for this email.' }); }
     const baseSlug = input.companyName.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 80) || 'workspace';
-    const [company] = await connection.execute<any>('INSERT INTO companies (name,slug) VALUES (?,?)', [input.companyName, `${baseSlug}-${randomBytes(4).toString('hex')}`]);
+    const companySlug = `${baseSlug}-${randomBytes(4).toString('hex')}`;
+    const [company] = await connection.execute<any>('INSERT INTO companies (name,slug) VALUES (?,?)', [input.companyName, companySlug]);
+    await bootstrapWorkspace(connection, Number(company.insertId), input.companyName, companySlug);
     const passwordHash = await bcrypt.hash(input.password, 12);
     const [user] = await connection.execute<any>('INSERT INTO users (company_id,email,password_hash,full_name,role,status) VALUES (?,?,?,?,\'company_admin\',\'invited\')', [company.insertId, email, passwordHash, input.name]);
     userId = Number(user.insertId);
@@ -185,7 +191,7 @@ router.post('/activate', async (req, res, next) => {
   finally { connection.release(); }
 });
 
-router.post('/forgot-password', async (req, res) => {
+router.post('/forgot-password', async (req, res, next) => {
   const parsed = z.object({ email: z.email().max(254) }).safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Enter a valid email address.' });
   try {
@@ -196,7 +202,7 @@ router.post('/forgot-password', async (req, res) => {
       try { await sendAuthEmail(user.email, 'Reset your WorkSphere password', `${appUrl()}/?reset=${encodeURIComponent(token)}`); }
       catch { await pool.execute('UPDATE auth_tokens SET used_at=UTC_TIMESTAMP() WHERE token_hash=?', [sha256(token)]); }
     }
-  } catch { /* Keep account existence private. */ }
+  } catch (error) { return next(error); }
   return res.status(202).json({ message: 'If the account can reset its password, instructions will be sent.' });
 });
 
