@@ -96,11 +96,12 @@ function App() {
       if (!requestUrl.startsWith(`${apiBase}/api/`)) return originalFetch(input, init);
       const requestHeaders = new Headers(input instanceof Request ? input.headers : undefined);
       new Headers(init?.headers).forEach((value, key) => requestHeaders.set(key, value));
-      if (token() && !requestHeaders.has('Authorization')) requestHeaders.set('Authorization', `Bearer ${token()}`);
+      const tokenBefore = token();
+      if (tokenBefore && !requestHeaders.has('Authorization')) requestHeaders.set('Authorization', `Bearer ${tokenBefore}`);
       const requestInit: RequestInit = { ...init, headers: requestHeaders, credentials: 'include' };
       const authEndpoint = /\/api\/auth\/(login|register|activate|forgot-password|reset-password|refresh|logout)(?:\?|$)/.test(requestUrl);
       const firstResponse = await originalFetch(input, requestInit);
-      if (firstResponse.status !== 401 || authEndpoint) return firstResponse;
+      if (firstResponse.status !== 401 || authEndpoint || !tokenBefore) return firstResponse;
       if (!refreshInFlight) {
         refreshInFlight = originalFetch(`${apiBase}/api/auth/refresh`, { method: 'POST', credentials: 'include' })
           .then(async (response) => { if (!response.ok) return null; const result = await response.json(); return result.data as { accessToken: string; user: AppUser }; })
@@ -279,7 +280,7 @@ function App() {
           active === 'Calendar' ? <CalendarPage apiBase={apiBase} signedIn={connected} role={role} userId={user?.id} canSchedule={['company_admin','project_manager','team_leader'].includes(role)} onSignIn={() => setShowLogin(true)} /> :
           active === 'Attendance' ? <AttendancePage apiBase={apiBase} signedIn={connected} employeeMode={role === 'employee'} onSignIn={() => setShowLogin(true)} /> :
           active === 'Settings' && role === 'company_admin' ? <AttendancePage apiBase={apiBase} signedIn={connected} employeeMode={false} onSignIn={() => setShowLogin(true)} /> :
-          active === 'Reports' ? <ReportsPage apiBase={apiBase} role={role} /> :
+          active === 'Reports' ? <ReportsPage apiBase={apiBase} role={role} signedIn={connected} onSignIn={() => setShowLogin(true)} /> :
           active === 'Resource planning' || active === 'Workload' ? <ResourcePlanningPage apiBase={apiBase} /> :
           active === 'AI assistant' ? <AIProjectAssistantPage apiBase={apiBase} /> :
           active === 'Time tracking' ? <TimeTrackingPage apiBase={apiBase} signedIn={connected} employeeMode={role === 'employee'} onSignIn={() => setShowLogin(true)} /> :

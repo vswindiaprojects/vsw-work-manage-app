@@ -30,7 +30,7 @@ const labels: Record<string, string> = {
 
 const clientReportTypes = new Set<string>(['project-performance', 'project-progress', 'task-completion', 'client-reports']);
 
-export default function ReportsPage({ apiBase, role = '' }: { apiBase?: string; role?: string }) {
+export default function ReportsPage({ apiBase, role = '', signedIn, onSignIn }: { apiBase?: string; role?: string; signedIn: boolean; onSignIn: () => void }) {
   const options = role === 'client' ? reportOptions.filter(([value]) => clientReportTypes.has(value)) : reportOptions;
   const [filters, setFilters] = useState<Filters>({ projects: [], employees: [] });
   const [type, setType] = useState<string>('project-performance');
@@ -44,7 +44,7 @@ export default function ReportsPage({ apiBase, role = '' }: { apiBase?: string; 
   const [error, setError] = useState('');
 
   const loadFilters = useCallback(async () => {
-    if (!apiBase) return;
+    if (!apiBase || !signedIn) return;
     try {
       const response = await fetch(`${apiBase}/api/reports/filters`, { headers: headers() });
       const result = await response.json();
@@ -53,10 +53,10 @@ export default function ReportsPage({ apiBase, role = '' }: { apiBase?: string; 
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'Could not load report filters.');
     }
-  }, [apiBase]);
+  }, [apiBase, signedIn]);
 
   const loadReport = useCallback(async () => {
-    if (!apiBase) return;
+    if (!apiBase || !signedIn) return;
     setLoading(true);
     setError('');
     try {
@@ -73,13 +73,16 @@ export default function ReportsPage({ apiBase, role = '' }: { apiBase?: string; 
     } finally {
       setLoading(false);
     }
-  }, [apiBase, employeeId, from, projectId, to, type]);
+  }, [apiBase, employeeId, from, projectId, signedIn, to, type]);
 
   useEffect(() => { void loadFilters(); }, [loadFilters]);
   useEffect(() => {
     if (role === 'client' && !clientReportTypes.has(type)) setType('project-performance');
   }, [role, type]);
   useEffect(() => { void loadReport(); }, [loadReport]);
+  useEffect(() => {
+    if (!signedIn) { setFilters({ projects: [], employees: [] }); setReport(null); setError(''); }
+  }, [signedIn]);
 
   const numericColumns = useMemo(() => {
     const first = report?.rows[0];
@@ -135,6 +138,7 @@ export default function ReportsPage({ apiBase, role = '' }: { apiBase?: string; 
   }
 
   return <section className="reports-page">
+    {!signedIn && <div className="connect-banner"><span>Sign in to generate live workspace reports.</span><button onClick={onSignIn}>Sign in</button></div>}
     <article className="panel">
       <div className="panel-heading"><div><h2>Advanced reporting</h2><p>Interactive views calculated from authorized database records.</p></div><button onClick={() => void loadReport()} aria-label="Refresh report"><RefreshCw size={16} /></button></div>
       {error && <div className="client-error">{error}<button onClick={() => setError('')} aria-label="Dismiss">×</button></div>}
@@ -144,7 +148,7 @@ export default function ReportsPage({ apiBase, role = '' }: { apiBase?: string; 
         <label>To<input type="date" value={to} min={from} onChange={(event) => setTo(event.target.value)} /></label>
         <label>Project<select value={projectId} onChange={(event) => setProjectId(event.target.value)}><option value="">All authorized projects</option>{filters.projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}</select></label>
         <label>Employee<select value={employeeId} onChange={(event) => setEmployeeId(event.target.value)}><option value="">All authorized employees</option>{filters.employees.map((employee) => <option key={employee.id} value={employee.id}>{employee.fullName}</option>)}</select></label>
-        <button className="primary-button" onClick={() => void loadReport()} disabled={loading}><FileBarChart2 size={15} />{loading ? 'Loading…' : 'Run report'}</button>
+        <button className="primary-button" onClick={() => void loadReport()} disabled={loading || !signedIn}><FileBarChart2 size={15} />{loading ? 'Loading…' : 'Run report'}</button>
       </div>
       {report && <div className="report-summary">
         <article><small>Records</small><strong>{report.summary.count}</strong></article>
