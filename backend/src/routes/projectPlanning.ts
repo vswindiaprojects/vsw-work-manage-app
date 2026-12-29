@@ -207,7 +207,10 @@ router.post('/:projectId/dependencies', async (req, res, next) => {
       [parsed.data.taskId, parsed.data.dependsOnTaskId, parsed.data.dependencyType],
     );
     return res.status(201).json({ data: { projectId, ...parsed.data } });
-  } catch (error) { return next(error); }
+  } catch (error: any) {
+    if (error?.code === 'ER_DUP_ENTRY') return res.status(409).json({ error: 'This dependency already exists.' });
+    return next(error);
+  }
 });
 
 router.delete('/:projectId/dependencies/:taskId/:dependsOnTaskId', async (req, res, next) => {

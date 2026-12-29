@@ -72,7 +72,7 @@ type CollabState = { issue: Row; comments: Row[]; attachments: Row[]; loading: b
 type PreviewTarget = { fileId: number; name: string; mimeType: string };
 
 export default function IssuesModule({ ctx }: { ctx: EnterpriseContext }) {
-  const manager = isManagerRole(ctx.role);
+  const manager = isManagerRole(ctx.role) || ctx.role === 'super_admin';
   const [issues, setIssues] = useState<Row[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -104,6 +104,7 @@ export default function IssuesModule({ ctx }: { ctx: EnterpriseContext }) {
   const [history, setHistory] = useState<Row[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyError, setHistoryError] = useState<string | null>(null);
+  const historyRequest = useRef(0);
 
   const [collab, setCollab] = useState<CollabState | null>(null);
   const [collabError, setCollabError] = useState<string | null>(null);
@@ -117,9 +118,11 @@ export default function IssuesModule({ ctx }: { ctx: EnterpriseContext }) {
 
   const load = useCallback(async (showSpinner = true) => {
     if (showSpinner) setLoading(true);
+    setError(null);
     try {
       const rows = await ctx.api<Row[]>('/api/issues');
       setIssues(Array.isArray(rows) ? rows : []);
+      setError(null);
     } catch (err) {
       setError(errorMessage(err));
     } finally {
@@ -297,17 +300,35 @@ export default function IssuesModule({ ctx }: { ctx: EnterpriseContext }) {
   }
 
   async function openHistory(row: Row) {
+    const requestId = historyRequest.current + 1;
+    historyRequest.current = requestId;
     setHistoryFor(row);
     setHistory([]);
     setHistoryError(null);
     setHistoryLoading(true);
     try {
       const entries = await ctx.api<Row[]>(`/api/issues/${row.id}/history`);
+      if (historyRequest.current !== requestId) return;
       setHistory(Array.isArray(entries) ? entries : []);
     } catch (err) {
+      if (historyRequest.current !== requestId) return;
       setHistoryError(errorMessage(err));
     } finally {
-      setHistoryLoading(false);
+      if (historyRequest.current === requestId) setHistoryLoading(false);
+    }
+  }
+
+  function closeHistory() {
+    historyRequest.current += 1;
+    setHistoryFor(null);
+  }
+
+  async function handleDownload(url: string, name: string) {
+    setCollabError(null);
+    try {
+      await ctx.downloadUrl(url, name);
+    } catch (err) {
+      setCollabError(errorMessage(err));
     }
   }
 
@@ -513,7 +534,7 @@ export default function IssuesModule({ ctx }: { ctx: EnterpriseContext }) {
 
       {loading ? (
         <p className="enterprise-muted">Loading issues…</p>
-      ) : issues.length === 0 ? (
+      ) : error && issues.length === 0 ? null : issues.length === 0 ? (
         <div className="enterprise-empty">
           <strong>No issues reported yet</strong>
           <span>Use “New issue” to report the first issue on a project you can access.</span>
@@ -701,10 +722,10 @@ export default function IssuesModule({ ctx }: { ctx: EnterpriseContext }) {
       )}
 
       {historyFor && (
-        <Modal title={`Issue history · ${historyFor.title}`} onClose={() => setHistoryFor(null)} wide>
+        <Modal title={`Issue history · ${historyFor.title}`} onClose={closeHistory} wide>
           {historyLoading ? <p className="enterprise-muted">Loading history…</p> : historyError ? <Alert tone="error">{historyError}</Alert> : <HistoryList entries={history} />}
           <footer className="enterprise-modal-footer">
-            <button type="button" className="primary-button" onClick={() => setHistoryFor(null)}>Close</button>
+            <button type="button" className="primary-button" onClick={closeHistory}>Close</button>
           </footer>
         </Modal>
       )}
@@ -766,7 +787,7 @@ export default function IssuesModule({ ctx }: { ctx: EnterpriseContext }) {
                             {canPreviewMime(mimeType) && (
                               <button type="button" className="enterprise-button" onClick={() => setPreview({ fileId: Number(file.id), name: String(file.name), mimeType })}>Preview</button>
                             )}
-                            <button type="button" className="enterprise-button" onClick={() => void ctx.downloadUrl(`/api/files/${file.id}/download`, file.name)}>
+                            <button type="button" className="enterprise-button" onClick={() => void handleDownload(`/api/files/${file.id}/download`, String(file.name))}>
                               <Download size={13} /> Download
                             </button>
                             {canDeleteAttachment(file) && (

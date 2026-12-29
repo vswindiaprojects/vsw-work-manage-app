@@ -18,14 +18,15 @@ const availabilityInput = z.object({
   availableHours: z.number().min(0).max(24),
   note: z.string().trim().max(500).nullable().optional(),
 });
-const allocationInput = z.object({
+const allocationFields = z.object({
   projectId: z.number().int().positive(),
   employeeId: z.number().int().positive(),
   taskId: z.number().int().positive().nullable().optional(),
   startDate: z.iso.date(),
   endDate: z.iso.date(),
   hoursPerWeek: z.number().positive().max(168),
-}).refine((data) => data.endDate >= data.startDate, { path: ['endDate'], message: 'End date must not precede start date.' });
+});
+const allocationInput = allocationFields.refine((data) => data.endDate >= data.startDate, { path: ['endDate'], message: 'End date must not precede start date.' });
 
 function companyScope(req: Request, res: Response) {
   if (!req.user?.companyId || !['company_admin', 'project_manager', 'team_leader', 'employee'].includes(req.user.role)) {
@@ -104,7 +105,8 @@ router.get('/', async (req, res, next) => {
       if (permitted) {
         const capacity = Number(row.weeklyCapacityHours);
         const allocated = Number(row.allocatedHours);
-        data.push({ ...row, utilizationPercent: capacity ? Math.round(allocated * 100 / capacity) : 0, overAllocated: allocated > capacity });
+        const canManage = user(req).role === 'company_admin' ? true : await canManageEmployee(user(req), Number(row.employeeId));
+        data.push({ ...row, canManage, utilizationPercent: capacity ? Math.round(allocated * 100 / capacity) : 0, overAllocated: allocated > capacity });
       }
     }
     return res.json({ data });
@@ -226,6 +228,7 @@ router.post('/allocations', async (req, res, next) => {
   try {
     const data = parsed.data;
     if (!await canManageResourceProject(user(req), data.projectId)) return res.status(404).json({ error: 'Project not found or access denied.' });
+    if (user(req).role === 'team_leader' && !await canManageEmployee(user(req), data.employeeId)) return res.status(403).json({ error: 'Team leaders can allocate only their direct reports.' });
     const [members] = await pool.execute<RowDataPacket[]>(`SELECT e.id FROM employees e JOIN projects p ON p.company_id=e.company_id
       WHERE e.id=? AND e.company_id=? AND p.id=? AND e.employment_status='active'
       AND (p.manager_id=e.id OR EXISTS(SELECT 1 FROM project_members pm WHERE pm.project_id=p.id AND pm.employee_id=e.id))`,
@@ -266,11 +269,15 @@ router.patch('/allocations/:id', async (req, res, next) => {
   const companyId = companyScope(req, res); if (!companyId) return;
   if (!managerRoles.includes(user(req).role)) return res.status(403).json({ error: 'Only managers can update project allocations.' });
   const id = Number(req.params.id);
-  const parsed = allocationInput.omit({ projectId: true, employeeId: true }).partial().refine((v) => Object.keys(v).length > 0).safeParse(req.body);
+  const parsed = allocationFields.omit({ projectId: true, employeeId: true }).partial().refine((v) => Object.keys(v).length > 0).safeParse(req.body);
   if (!Number.isSafeInteger(id) || id < 1 || !parsed.success) return res.status(400).json({ error: 'Provide valid allocation changes.' });
   try {
-    const [rows] = await pool.execute<RowDataPacket[]>('SELECT project_id AS projectId FROM resource_allocations WHERE id=? AND company_id=?', [id, companyId]);
+    const [rows] = await pool.execute<RowDataPacket[]>('SELECT project_id AS projectId, start_date AS startDate, end_date AS endDate FROM resource_allocations WHERE id=? AND company_id=?', [id, companyId]);
     if (!rows[0] || !await canManageResourceProject(user(req), Number(rows[0].projectId))) return res.status(404).json({ error: 'Allocation not found or access denied.' });
+    const dateOnly = (value: unknown) => !value ? '' : value instanceof Date ? value.toISOString().slice(0, 10) : String(value).slice(0, 10);
+    const startDate = parsed.data.startDate ?? dateOnly(rows[0].startDate);
+    const endDate = parsed.data.endDate ?? dateOnly(rows[0].endDate);
+    if (startDate && endDate && endDate < startDate) return res.status(400).json({ error: 'End date must be on or after the start date.' });
     const columns: Record<string, string> = { taskId: 'task_id', startDate: 'start_date', endDate: 'end_date', hoursPerWeek: 'allocated_hours_per_week' };
     const entries = Object.entries(parsed.data);
     if (parsed.data.taskId) {
@@ -315,6 +322,10 @@ router.put('/tasks/:taskId/allocation', async (req, res, next) => {
           OR EXISTS(SELECT 1 FROM projects p WHERE p.id=? AND p.manager_id=e.id))`,
       [companyId, ...ids, task.projectId, task.projectId]);
       if (members.length !== ids.length) { await connection.rollback(); return res.status(400).json({ error: 'Choose active employees assigned to the task project.' }); }
+      if (user(req).role === 'team_leader') {
+        const [team] = await connection.execute<RowDataPacket[]>(`SELECT id FROM employees WHERE company_id=? AND id IN (${ids.map(() => '?').join(',')}) AND manager_id=(SELECT id FROM employees WHERE user_id=? AND company_id=?)`, [companyId, ...ids, user(req).id, companyId]);
+        if (team.length !== ids.length) { await connection.rollback(); return res.status(403).json({ error: 'Team leaders can assign tasks only to their direct reports.' }); }
+      }
     }
     await connection.execute('DELETE FROM task_assignees WHERE task_id=?', [taskId]);
     for (const employeeId of ids) await connection.execute('INSERT INTO task_assignees(task_id,employee_id) VALUES(?,?)', [taskId, employeeId]);

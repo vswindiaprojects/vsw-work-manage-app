@@ -6,7 +6,28 @@ import { pool } from '../db/pool.js';
 import { authenticate } from '../middleware/auth.js';
 
 const router=Router();router.use(authenticate);
-async function allowed(req:Request,res:Response,taskId:number){const companyId=req.user?.companyId;if(!companyId||!['company_admin','employee'].includes(req.user?.role??'')){res.status(403).json({error:'Task discussions are not available to this account.'});return null;}const [rows]=await pool.execute<RowDataPacket[]>(`SELECT t.id,t.project_id AS projectId FROM tasks t WHERE t.id=? AND t.company_id=? AND (?='company_admin' OR EXISTS (SELECT 1 FROM task_assignees ta JOIN employees e ON e.id=ta.employee_id WHERE ta.task_id=t.id AND e.user_id=? AND e.employment_status='active'))`,[taskId,companyId,req.user!.role,req.user!.id]);if(!rows[0]){res.status(404).json({error:'Task not found or access denied.'});return null;}return {companyId,projectId:Number(rows[0].projectId)};}
+async function allowed(req:Request,res:Response,taskId:number){
+  const companyId=req.user?.companyId;
+  const role=req.user?.role??'';
+  if(!companyId||!['company_admin','project_manager','team_leader','employee'].includes(role)){
+    res.status(403).json({error:'Task discussions are not available to this account.'});return null;
+  }
+  let accessSql='1=1';
+  const accessValues:any[]=[];
+  if(role==='project_manager'){
+    accessSql='p.manager_id=(SELECT e.id FROM employees e WHERE e.user_id=? AND e.company_id=t.company_id)';
+    accessValues.push(req.user!.id);
+  }else if(role==='team_leader'){
+    accessSql='EXISTS (SELECT 1 FROM task_assignees ta JOIN employees e ON e.id=ta.employee_id AND e.company_id=t.company_id WHERE ta.task_id=t.id AND (e.user_id=? OR e.manager_id=(SELECT me.id FROM employees me WHERE me.user_id=? AND me.company_id=t.company_id)))';
+    accessValues.push(req.user!.id,req.user!.id);
+  }else if(role==='employee'){
+    accessSql="EXISTS (SELECT 1 FROM task_assignees ta JOIN employees e ON e.id=ta.employee_id AND e.company_id=t.company_id WHERE ta.task_id=t.id AND e.user_id=? AND e.employment_status='active')";
+    accessValues.push(req.user!.id);
+  }
+  const [rows]=await pool.execute<RowDataPacket[]>(`SELECT t.id,t.project_id AS projectId FROM tasks t JOIN projects p ON p.id=t.project_id AND p.company_id=t.company_id WHERE t.id=? AND t.company_id=? AND (${accessSql})`,[taskId,companyId,...accessValues]);
+  if(!rows[0]){res.status(404).json({error:'Task not found or access denied.'});return null;}
+  return {companyId,projectId:Number(rows[0].projectId)};
+}
 
 router.get('/:taskId/comments',async(req,res,next)=>{const taskId=Number(req.params.taskId);if(!Number.isSafeInteger(taskId)||taskId<1)return res.status(400).json({error:'Invalid task.'});try{const task=await allowed(req,res,taskId);if(!task)return;const[rows]=await pool.execute<RowDataPacket[]>('SELECT c.id,c.parent_comment_id AS parentCommentId,c.user_id AS userId,u.full_name AS authorName,c.body,c.mentions_json AS mentions,c.created_at AS createdAt,c.updated_at AS updatedAt FROM task_comments c JOIN users u ON u.id=c.user_id WHERE c.company_id=? AND c.task_id=? ORDER BY c.created_at,c.id',[task.companyId,taskId]);const[mentionOptions]=await pool.execute<RowDataPacket[]>(`SELECT DISTINCT u.id AS userId,u.full_name AS fullName FROM users u JOIN employees e ON e.user_id=u.id AND e.company_id=u.company_id WHERE u.company_id=? AND u.status='active' AND e.employment_status='active' AND (EXISTS (SELECT 1 FROM task_assignees ta WHERE ta.task_id=? AND ta.employee_id=e.id) OR EXISTS (SELECT 1 FROM project_members pm WHERE pm.project_id=? AND pm.employee_id=e.id)) ORDER BY u.full_name`,[task.companyId,taskId,task.projectId]);return res.json({data:rows,mentionOptions});}catch(error){return next(error);}});
 router.post('/:taskId/comments',async(req,res,next)=>{const taskId=Number(req.params.taskId);const parsed=z.object({body:z.string().trim().min(1).max(8000),parentCommentId:z.number().int().positive().nullable().optional(),mentionUserIds:z.array(z.number().int().positive()).max(30).default([])}).safeParse(req.body);if(!Number.isSafeInteger(taskId)||taskId<1||!parsed.success)return res.status(400).json({error:'Check the comment details.'});const connection=await pool.getConnection();try{const task=await allowed(req,res,taskId);if(!task)return;await connection.beginTransaction();if(parsed.data.parentCommentId){const[parent]=await connection.execute<RowDataPacket[]>('SELECT id FROM task_comments WHERE id=? AND task_id=? AND company_id=?',[parsed.data.parentCommentId,taskId,task.companyId]);if(!parent.length){await connection.rollback();return res.status(400).json({error:'Reply must belong to this task.'});}}const mentions=[...new Set(parsed.data.mentionUserIds)].filter(id=>id!==req.user!.id);if(mentions.length){const marks=mentions.map(()=>'?').join(',');const[people]=await connection.execute<RowDataPacket[]>(`SELECT u.id FROM users u JOIN employees e ON e.user_id=u.id AND e.company_id=u.company_id WHERE u.company_id=? AND u.status='active' AND e.employment_status='active' AND u.id IN (${marks}) AND (EXISTS (SELECT 1 FROM task_assignees ta WHERE ta.task_id=? AND ta.employee_id=e.id) OR EXISTS (SELECT 1 FROM project_members pm WHERE pm.project_id=? AND pm.employee_id=e.id))`,[task.companyId,...mentions,taskId,task.projectId]);if(people.length!==mentions.length){await connection.rollback();return res.status(400).json({error:'Every mentioned person must be an active member of this task or project.'});}}

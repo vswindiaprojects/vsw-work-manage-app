@@ -88,24 +88,59 @@ const openModals: symbol[] = [];
 export function Modal({ title, onClose, wide = false, children }: { title: string; onClose: () => void; wide?: boolean; children: ReactNode }) {
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
+  const cardRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const modalId = Symbol('modal');
+    const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     openModals.push(modalId);
+    const card = cardRef.current;
+    if (card) card.focus({ preventScroll: true });
+    const focusableItems = (root: HTMLElement) => Array.from(root.querySelectorAll<HTMLElement>(
+      'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+    )).filter((element) => element.getClientRects().length > 0);
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && openModals[openModals.length - 1] === modalId) closeRef.current();
+      if (openModals[openModals.length - 1] !== modalId) return;
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        closeRef.current();
+        return;
+      }
+      if (event.key !== 'Tab') return;
+      const root = cardRef.current;
+      if (!root) return;
+      const items = focusableItems(root);
+      if (items.length === 0) {
+        event.preventDefault();
+        root.focus({ preventScroll: true });
+        return;
+      }
+      const first = items[0];
+      const last = items[items.length - 1];
+      const activeElement = document.activeElement;
+      if (activeElement === root || !root.contains(activeElement)) {
+        event.preventDefault();
+        (event.shiftKey ? last : first).focus();
+      } else if (event.shiftKey && activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => {
       window.removeEventListener('keydown', onKeyDown);
       const index = openModals.lastIndexOf(modalId);
       if (index >= 0) openModals.splice(index, 1);
+      if (previousFocus && document.contains(previousFocus)) previousFocus.focus({ preventScroll: true });
     };
   }, []);
 
   return (
     <div className="enterprise-modal" role="dialog" aria-modal="true" aria-label={title} onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-      <div className={wide ? 'enterprise-modal-card wide' : 'enterprise-modal-card'}>
+      <div className={wide ? 'enterprise-modal-card wide' : 'enterprise-modal-card'} ref={cardRef} tabIndex={-1}>
         <header className="enterprise-modal-head">
           <h3>{title}</h3>
           <button type="button" className="enterprise-icon-button" onClick={onClose} aria-label="Close dialog">×</button>
@@ -209,11 +244,27 @@ type PreviewState = { kind: 'loading' } | { kind: 'image'; url: string } | { kin
 
 export function FilePreviewDialog({ ctx, fileId, name, mimeType, version, onClose }: { ctx: EnterpriseContext; fileId: number; name: string; mimeType: string; version?: number; onClose: () => void }) {
   const [state, setState] = useState<PreviewState>({ kind: 'loading' });
+  const [downloadError, setDownloadError] = useState<string | null>(null);
+  const [downloading, setDownloading] = useState(false);
   const downloadPath = `/api/files/${fileId}/download${version ? `?version=${version}` : ''}`;
+
+  async function handleDownload() {
+    if (downloading) return;
+    setDownloading(true);
+    setDownloadError(null);
+    try {
+      await ctx.downloadUrl(downloadPath, name);
+    } catch (error) {
+      setDownloadError(error instanceof Error ? error.message : 'Download failed.');
+    } finally {
+      setDownloading(false);
+    }
+  }
 
   useEffect(() => {
     let cancelled = false;
     let objectUrl: string | null = null;
+    setDownloadError(null);
     setState({ kind: 'loading' });
     if (!canPreviewMime(mimeType)) {
       setState({ kind: 'error', message: 'Inline preview is not available for this file type. Download the file to open it.' });
@@ -249,12 +300,13 @@ export function FilePreviewDialog({ ctx, fileId, name, mimeType, version, onClos
   return (
     <Modal title={`${version ? `Version ${version} · ` : ''}${name}`} onClose={onClose} wide>
       {state.kind === 'loading' && <p className="enterprise-muted">Loading preview…</p>}
-      {state.kind === 'error' && <p className="enterprise-alert error">{state.message}</p>}
+      {state.kind === 'error' && <p className="enterprise-alert error" role="alert">{state.message}</p>}
       {state.kind === 'image' && <img className="enterprise-preview-image" src={state.url} alt={name} />}
       {state.kind === 'pdf' && <iframe className="enterprise-preview-frame" src={state.url} title={name} />}
       {state.kind === 'text' && <pre className="enterprise-preview-text">{state.text}</pre>}
+      {downloadError && <p className="enterprise-alert error" role="alert">{downloadError}</p>}
       <footer className="enterprise-modal-footer">
-        <button type="button" className="enterprise-button" onClick={() => void ctx.downloadUrl(downloadPath, name)}>Download</button>
+        <button type="button" className="enterprise-button" onClick={() => void handleDownload()} disabled={downloading}>{downloading ? 'Downloading…' : 'Download'}</button>
         <button type="button" className="primary-button" onClick={onClose}>Close</button>
       </footer>
     </Modal>

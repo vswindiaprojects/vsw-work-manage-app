@@ -134,14 +134,14 @@ function App() {
     if (!apiBase) return;
     if (!token()) {
       fetch(`${apiBase}/api/auth/refresh`, { method: 'POST', credentials: 'include' })
-        .then(async (response) => { if (!response.ok) return; const result = await response.json(); localStorage.setItem('worksphere_access_token', result.data.accessToken); localStorage.setItem('worksphere_user', JSON.stringify(result.data.user)); setUser(result.data.user as AppUser); })
+        .then(async (response) => { if (!response.ok) return; const result = await response.json(); localStorage.setItem('worksphere_access_token', result.data.accessToken); localStorage.setItem('worksphere_user', JSON.stringify(result.data.user)); setUser(result.data.user as AppUser); window.dispatchEvent(new CustomEvent('worksphere:session-updated', { detail: result.data.user })); })
         .catch(() => undefined);
       return;
     }
     fetch(`${apiBase}/api/portals/me`, { headers: { Authorization: `Bearer ${token()}` } })
       .then(async (response) => {
         if (!response.ok) throw new Error('Portal session unavailable');
-        const body = await response.json(); setPortalData(body.data); setActive(body.data.title); setSummary(emptySummary); setSummaryLoaded(false);
+        const body = await response.json(); setPortalData(body.data); setActive((current) => (Array.isArray(body.data.navigation) && body.data.navigation.includes(current)) ? current : body.data.title); setSummary(emptySummary); setSummaryLoaded(false);
         if (user?.role === 'company_admin') {
           const dashboard = await fetch(`${apiBase}/api/dashboard/summary`, { headers: { Authorization: `Bearer ${token()}` } });
           if (dashboard.ok) { const result = await dashboard.json(); setSummary(result.data); setSummaryLoaded(true); }
@@ -151,11 +151,20 @@ function App() {
       .catch(() => { setSummary(emptySummary); setSummaryLoaded(false); setConnected(false); });
   }, [apiBase, user?.role]);
 
+  async function refreshNotifications() {
+    if (!apiBase || !connected || !token()) return;
+    try {
+      const response = await fetch(`${apiBase}/api/notifications?limit=50`, { headers: { Authorization: `Bearer ${token()}` } });
+      if (!response.ok) return;
+      const result = await response.json();
+      setNotifications(Array.isArray(result.data) ? result.data : []);
+      setUnreadCount(Number(result.unreadCount ?? 0));
+    } catch { /* keep the last loaded notifications */ }
+  }
+
   useEffect(() => {
     if (!apiBase || !connected || !token()) return;
-    fetch(`${apiBase}/api/notifications?limit=12`, { headers: { Authorization: `Bearer ${token()}` } })
-      .then(async (response) => { if (!response.ok) return; const result = await response.json(); setNotifications(result.data); setUnreadCount(result.unreadCount); })
-      .catch(() => undefined);
+    void refreshNotifications();
   }, [apiBase, connected]);
 
   useEffect(() => {
@@ -171,9 +180,24 @@ function App() {
       setNotifications((items) => items.map((item) => item.id === notification.id ? { ...item, readAt: new Date().toISOString() } : item));
       setUnreadCount((count) => Math.max(0, count - 1));
     }
-    if (notification.entityType === 'leave') setActive(user?.role === 'employee' ? 'My leave' : 'Approvals');
-    else if (notification.entityType === 'task') setActive('My tasks');
-    else if (notification.entityType === 'project') setActive('Projects');
+    const role = user?.role ?? '';
+    const kind = String(notification.kind ?? '');
+    const type = String(notification.entityType ?? '');
+    let target = 'Inbox';
+    if (type === 'leave') target = role === 'employee' ? 'My leave' : 'Approvals';
+    else if (type === 'time_entry') target = role === 'employee' ? 'Time tracking' : 'Approvals';
+    else if (type === 'deliverable') target = role === 'client' ? 'Approvals' : 'Projects';
+    else if (type === 'project') target = role === 'client' ? 'My projects' : 'Projects';
+    else if (type === 'form') target = role === 'employee' || role === 'team_leader' ? 'Assigned forms' : 'Forms';
+    else if (type === 'risk' || kind.includes('risk')) target = 'Risks';
+    else if (type === 'issue' || kind.includes('issue')) target = 'Issues';
+    else if (kind.includes('mention') || type === 'comment') target = role === 'employee' ? 'Comments' : 'My tasks';
+    else if (type === 'task') target = kind.includes('approval') && ['company_admin', 'team_leader'].includes(role) ? 'Approvals' : 'My tasks';
+    else if (type === 'file' || type === 'document') target = role === 'employee' ? 'File upload' : 'Documents';
+    const allowedNav = portalData?.navigation as string[] | undefined;
+    if (allowedNav?.length && !allowedNav.includes(target)) target = portalData?.title ?? (role === 'client' ? 'Client dashboard' : 'My tasks');
+    if (target === 'Inbox' && !['company_admin', 'employee'].includes(role)) target = portalData?.title ?? 'My tasks';
+    setActive(target);
     setNotificationsOpen(false);
   }
 
@@ -202,6 +226,7 @@ function App() {
 
   const filteredTasks = useMemo(() => summary.tasks.filter((task) =>
     `${task.title} ${task.project} ${task.assignee}`.toLowerCase().includes(search.toLowerCase())), [search, summary.tasks]);
+  const role = user?.role ?? '';
 
   return (
     <div className="app-shell">
@@ -243,42 +268,62 @@ function App() {
           </> : <section className="module-placeholder panel"><div className="module-icon"><CircleAlert size={20} /></div><h2>Dashboard data unavailable</h2><p>Live workspace statistics are shown after the authenticated database query succeeds.</p></section>}
           </> :
           user?.role === 'super_admin' && ['Users', 'Admins', 'Projects', 'Roles & permissions', 'System settings', 'Audit logs', 'Global reports', 'Notifications'].includes(active) ? <SuperAdminPage apiBase={apiBase} section={active} userId={user.id} /> :
-          active === 'Clients' ? <ClientsPage apiBase={apiBase} signedIn={connected} onSignIn={() => setShowLogin(true)} /> :
+          active === 'Clients' && role === 'company_admin' ? <ClientsPage apiBase={apiBase} signedIn={connected} role={role} onSignIn={() => setShowLogin(true)} /> :
           user?.role === 'client' && ['My projects', 'Milestones', 'Approvals', 'Feedback', 'Communication'].includes(active) ? <ClientPortalPage apiBase={apiBase} signedIn={connected} onSignIn={() => setShowLogin(true)} /> :
           active === 'Team assignment' ? <ProjectTeamAssignmentPage apiBase={apiBase} /> :
-          active === 'Projects' || active === 'Budget' || active === 'Milestones' ? <ProjectsPage apiBase={apiBase} signedIn={connected} onSignIn={() => setShowLogin(true)} /> :
-          active === 'People' || active === 'Team members' ? <EmployeesPage apiBase={apiBase} signedIn={connected} onSignIn={() => setShowLogin(true)} /> :
-          active === 'My tasks' ? <TasksPage apiBase={apiBase} signedIn={connected} employeeMode={user?.role === 'employee'} onSignIn={() => setShowLogin(true)} /> :
-          active === 'Approvals' && user?.role === 'team_leader' ? <TeamApprovalsPage apiBase={apiBase} /> :
+          active === 'Projects' ? <ProjectsPage apiBase={apiBase} signedIn={connected} role={role} onSignIn={() => setShowLogin(true)} /> :
+          active === 'People' || active === 'Team members' ? <EmployeesPage apiBase={apiBase} signedIn={connected} role={role} readOnly={role !== 'company_admin'} onSignIn={() => setShowLogin(true)} /> :
+          active === 'My tasks' ? <TasksPage apiBase={apiBase} signedIn={connected} role={role} employeeMode={role === 'employee'} onSignIn={() => setShowLogin(true)} /> :
+          active === 'Approvals' && role === 'team_leader' ? <TeamApprovalsPage apiBase={apiBase} /> :
           active === 'My projects' && portalData ? <PortalHome data={portalData} section={active} /> :
-          active === 'Calendar' ? <CalendarPage apiBase={apiBase} signedIn={connected} canSchedule={['company_admin','project_manager','team_leader'].includes(user?.role ?? '')} onSignIn={() => setShowLogin(true)} /> :
-          active === 'Attendance' ? <AttendancePage apiBase={apiBase} signedIn={connected} employeeMode={user?.role === 'employee'} onSignIn={() => setShowLogin(true)} /> :
-          active === 'Reports' ? <ReportsPage apiBase={apiBase} /> :
+          active === 'Calendar' ? <CalendarPage apiBase={apiBase} signedIn={connected} role={role} userId={user?.id} canSchedule={['company_admin','project_manager','team_leader'].includes(role)} onSignIn={() => setShowLogin(true)} /> :
+          active === 'Attendance' ? <AttendancePage apiBase={apiBase} signedIn={connected} employeeMode={role === 'employee'} onSignIn={() => setShowLogin(true)} /> :
+          active === 'Settings' && role === 'company_admin' ? <AttendancePage apiBase={apiBase} signedIn={connected} employeeMode={false} onSignIn={() => setShowLogin(true)} /> :
+          active === 'Reports' ? <ReportsPage apiBase={apiBase} role={role} /> :
           active === 'Resource planning' || active === 'Workload' ? <ResourcePlanningPage apiBase={apiBase} /> :
           active === 'AI assistant' ? <AIProjectAssistantPage apiBase={apiBase} /> :
-          active === 'Time tracking' ? <TimeTrackingPage apiBase={apiBase} signedIn={connected} employeeMode={user?.role === 'employee'} onSignIn={() => setShowLogin(true)} /> :
-          active === 'Billing' ? <BillingPage apiBase={apiBase} signedIn={connected} role={user?.role ?? ''} onSignIn={() => window.location.assign('/sign-in')} /> :
+          active === 'Time tracking' ? <TimeTrackingPage apiBase={apiBase} signedIn={connected} employeeMode={role === 'employee'} onSignIn={() => setShowLogin(true)} /> :
+          active === 'Billing' ? <BillingPage apiBase={apiBase} signedIn={connected} role={role} onSignIn={() => setShowLogin(true)} /> :
+          active === 'Inbox' ? <InboxPanel notifications={notifications} unreadCount={unreadCount} onOpen={(notification) => { void openNotification(notification); }} onMarkAllRead={() => { void markAllRead(); }} onRefresh={() => { void refreshNotifications(); }} /> :
           active === 'Goals & OKRs' ? <GoalsPage apiBase={apiBase} signedIn={connected} onSignIn={() => setShowLogin(true)} /> :
           active === 'Automation' ? <AutomationPage apiBase={apiBase} signedIn={connected} onSignIn={() => setShowLogin(true)} /> :
-          active === 'Approvals' || active === 'My leave' ? <LeavePage apiBase={apiBase} signedIn={connected} employeeMode={user?.role === 'employee'} onSignIn={() => setShowLogin(true)} /> :
-          active === 'Comments' ? <TasksPage apiBase={apiBase} signedIn={connected} employeeMode={user?.role === 'employee'} onSignIn={() => setShowLogin(true)} /> :
-          ['Risks','Issues','Documents','File upload','Forms','Assigned forms'].includes(active) ? <EnterpriseModulesPage apiBase={apiBase} section={active === 'File upload' ? 'Documents' : active} /> :
+          active === 'Approvals' || active === 'My leave' ? <LeavePage apiBase={apiBase} signedIn={connected} employeeMode={role === 'employee'} onSignIn={() => setShowLogin(true)} /> :
+          active === 'Comments' ? <TasksPage apiBase={apiBase} signedIn={connected} role={role} employeeMode={role === 'employee'} onSignIn={() => setShowLogin(true)} /> :
+          ['Risks','Issues','Documents','File upload','Forms','Assigned forms'].includes(active) ? <EnterpriseModulesPage apiBase={apiBase} section={active === 'File upload' ? 'Documents' : active} onSignIn={() => setShowLogin(true)} /> :
           portalData ? <PortalHome data={portalData} section={active} /> :
           <section className="module-placeholder panel"><div className="module-icon"><Sparkles size={20} /></div><p className="eyebrow">WORKSPACE MODULE</p><h2>{active}</h2><p>Live portal data appears here when this module has records. This view uses the authenticated workspace data.</p><button className="primary-button" onClick={() => setActive(portalData?.title ?? 'Overview')}>Back to dashboard <ChevronRight size={15} /></button></section>}
         </div>
       </main>
-      {showLogin && <LoginDialog apiBase={apiBase} initialMode={authMode} initialToken={authToken} onModeChange={setAuthMode} onClose={() => setShowLogin(false)} onAuthenticated={(data, nextUser) => { setSummary(data); setSummaryLoaded(nextUser.role === 'company_admin'); setUser(nextUser); setConnected(true); setPortalData(null); setActive(({ super_admin: 'Global dashboard', project_manager: 'Project dashboard', team_leader: 'Team dashboard', employee: 'My dashboard', client: 'Client dashboard', company_admin: 'Overview' })[nextUser.role]); setShowLogin(false); window.history.replaceState({}, '', location.pathname); }} />}
+      {showLogin && <LoginDialog apiBase={apiBase} initialMode={authMode} initialToken={authToken} onModeChange={setAuthMode} onClose={() => setShowLogin(false)} onAuthenticated={(data, nextUser) => { setSummary(data); setSummaryLoaded(nextUser.role === 'company_admin'); setUser(nextUser); setConnected(true); setPortalData(null); setActive(({ super_admin: 'Global dashboard', project_manager: 'Project dashboard', team_leader: 'Team dashboard', employee: 'My dashboard', client: 'Client dashboard', company_admin: 'Overview' })[nextUser.role]); setShowLogin(false); window.history.replaceState({}, '', location.pathname); window.dispatchEvent(new CustomEvent('worksphere:session-updated', { detail: nextUser })); }} />}
     </div>
   );
 }
 
 function token() { return localStorage.getItem('worksphere_access_token'); }
 
+function InboxPanel({ notifications, unreadCount, onOpen, onMarkAllRead, onRefresh }: { notifications: Notification[]; unreadCount: number; onOpen: (notification: Notification) => void; onMarkAllRead: () => void; onRefresh: () => void }) {
+  useEffect(() => { onRefresh(); }, []);
+  return <section className="panel">
+    <div className="panel-heading">
+      <div><h2>Inbox</h2><p>{unreadCount > 0 ? `${unreadCount} unread notification${unreadCount === 1 ? '' : 's'}` : 'All caught up'}</p></div>
+      <div className="task-controls">
+        <button type="button" className="select-button" onClick={onRefresh}>Refresh</button>
+        {unreadCount > 0 && <button type="button" className="primary-button" onClick={onMarkAllRead}><Check size={15} /> Mark all read</button>}
+      </div>
+    </div>
+    {notifications.length > 0 ? <div className="portal-list">{notifications.map((notification) => <button type="button" className={`notification-item ${notification.readAt ? '' : 'notification-unread'}`} style={{ width: '100%', textAlign: 'left' }} key={notification.id} onClick={() => onOpen(notification)}>
+      <span className="notification-dot" />
+      <span><strong>{notification.title}</strong><small>{notification.body}</small><small>{new Date(notification.createdAt).toLocaleString()}</small></span>
+    </button>)}</div> : <div className="empty-state"><Inbox size={19} /><strong>No notifications</strong><span>Updates about your tasks, approvals, and files will appear here.</span></div>}
+  </section>;
+}
+
 function PortalHome({ data, section }: { data: any; section?: string }) {
   const title = section ?? data.title;
   const stats = Array.isArray(data.stats) ? data.stats : [];
   const projects = Array.isArray(data.projects) ? data.projects : [];
   const tasks = Array.isArray(data.tasks) ? data.tasks : [];
+  const activity = Array.isArray(data.activity) ? data.activity : [];
   const key = section?.toLowerCase() ?? '';
   const items = key.includes('risk') ? data.risks : key.includes('issue') ? data.issues : key.includes('milestone') ? data.milestones : key.includes('team') || key.includes('member') || key.includes('workload') ? data.members : key.includes('resource') ? data.resources : key.includes('approval') ? data.approvals : key.includes('communication') || key.includes('feedback') ? data.communications : projects;
   return <div className="portal-home">
@@ -287,6 +332,7 @@ function PortalHome({ data, section }: { data: any; section?: string }) {
       {items?.length ? <div className="portal-list">{items.map((item: any) => <article className="portal-row" key={item.id}><div><strong>{item.name ?? item.title ?? `Record ${item.id}`}</strong><small>{item.projectName ?? item.code ?? item.designation ?? ''}</small></div><span className={`status status-${String(item.status ?? 'active').toLowerCase().replaceAll('_', '-')}`}>{item.status ?? (item.progress != null ? `${item.progress}% complete` : '')}</span>{item.progress != null && <div className="progress-track"><i style={{ width: `${item.progress}%` }} /></div>}</article>)}</div> : <div className="empty-state"><FolderKanban size={19} /><strong>No records available</strong><span>When authorized records are added, they will appear here.</span></div>}
     </section>
     {tasks.length > 0 && <section className="panel"><div className="panel-heading"><div><h2>Tasks</h2><p>Live tasks in your authorized scope</p></div></div><div className="portal-list">{tasks.map((task: any) => <article className="portal-row" key={task.id}><div><strong>{task.title}</strong><small>{task.projectName}</small></div><span className={`status status-${String(task.status).replaceAll('_', '-')}`}>{task.status}</span></article>)}</div></section>}
+    {activity.length > 0 && <section className="panel"><div className="panel-heading"><div><h2>Recent activity</h2><p>Latest changes across workspace records</p></div></div><div className="portal-list">{activity.map((item: any) => <article className="portal-row" key={`${item.entityType ?? 'activity'}-${item.id}`}><div><strong>{item.actor ?? 'System'} · {String(item.action ?? '').replaceAll('_', ' ')}</strong><small>{String(item.entityType ?? 'record').replaceAll('_', ' ')} #{item.entityId ?? ''}</small></div><span className="status status-active">{item.createdAt ? new Date(item.createdAt).toLocaleDateString() : ''}</span></article>)}</div></section>}
   </div>;
 }
 

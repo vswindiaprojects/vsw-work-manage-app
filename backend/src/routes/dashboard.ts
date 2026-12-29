@@ -9,24 +9,53 @@ const number = (value: unknown) => Number(value ?? 0);
 const date = (value: unknown) => value instanceof Date ? value.toISOString().slice(0, 10) : value ? String(value).slice(0, 10) : '';
 const label = (status: string) => ({ in_progress: 'In progress', under_review: 'In review', todo: 'To do' }[status] ?? status.replaceAll('_', ' '));
 
+function localDate(now: Date, timezone: string) {
+  try {
+    const parts = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(now).map((part) => [part.type, part.value]));
+    return `${parts.year}-${parts.month}-${parts.day}`;
+  } catch {
+    return now.toISOString().slice(0, 10);
+  }
+}
+
+function weekStartDate(today: string) {
+  const date = new Date(`${today}T00:00:00Z`);
+  date.setUTCDate(date.getUTCDate() - ((date.getUTCDay() + 6) % 7));
+  return date.toISOString().slice(0, 10);
+}
+
+async function attendanceTimezone(companyId: number) {
+  try {
+    const [rows] = await pool.execute<RowDataPacket[]>('SELECT timezone FROM attendance_settings WHERE company_id=?', [companyId]);
+    const timezone = typeof rows[0]?.timezone === 'string' ? rows[0].timezone.trim() : '';
+    if (timezone) {
+      try { new Intl.DateTimeFormat('en', { timeZone: timezone }); return timezone; } catch { /* use default */ }
+    }
+  } catch { /* use default */ }
+  return 'Asia/Kolkata';
+}
+
 router.get('/summary', authenticate, async (req, res, next) => {
   try {
     if (!['super_admin', 'company_admin'].includes(req.user!.role)) {
       return res.status(403).json({ error: 'This dashboard is available to workspace administrators.' });
     }
     const allCompanies = req.user?.role === 'super_admin';
+    const timezone = allCompanies ? 'UTC' : await attendanceTimezone(req.user!.companyId!);
+    const today = localDate(new Date(), timezone);
+    const weekStart = weekStartDate(today);
     const params = allCompanies ? [] : [req.user!.companyId!];
     const [clients, employees, projects, tasks, overdue, present, projectTrend, taskTrend, recentTasks, workload] = await Promise.all([
       pool.execute<RowDataPacket[]>(`SELECT COUNT(*) AS total FROM clients WHERE ${allCompanies ? '1=1' : 'company_id = ?'} AND status = 'active'`, params),
       pool.execute<RowDataPacket[]>(`SELECT COUNT(*) AS total FROM employees WHERE ${allCompanies ? '1=1' : 'company_id = ?'} AND employment_status = 'active'`, params),
       pool.execute<RowDataPacket[]>(`SELECT COUNT(*) AS total FROM projects WHERE ${allCompanies ? '1=1' : 'company_id = ?'} AND status = 'active'`, params),
       pool.execute<RowDataPacket[]>(`SELECT COUNT(*) AS total FROM tasks WHERE ${allCompanies ? '1=1' : 'company_id = ?'} AND status NOT IN ('completed','cancelled')`, params),
-      pool.execute<RowDataPacket[]>(`SELECT COUNT(*) AS total FROM tasks WHERE ${allCompanies ? '1=1' : 'company_id = ?'} AND due_date < CURDATE() AND status NOT IN ('completed','cancelled')`, params),
-      pool.execute<RowDataPacket[]>(`SELECT COUNT(DISTINCT employee_id) AS total FROM attendance WHERE ${allCompanies ? '1=1' : 'company_id = ?'} AND work_date = CURDATE() AND status IN ('present','half_day')`, params),
+      pool.execute<RowDataPacket[]>(`SELECT COUNT(*) AS total FROM tasks WHERE ${allCompanies ? '1=1' : 'company_id = ?'} AND due_date < ? AND status NOT IN ('completed','cancelled')`, [...params, today]),
+      pool.execute<RowDataPacket[]>(`SELECT COUNT(DISTINCT employee_id) AS total FROM attendance WHERE ${allCompanies ? '1=1' : 'company_id = ?'} AND work_date = ? AND status IN ('present','half_day')`, [...params, today]),
       pool.execute<RowDataPacket[]>(`SELECT DATE_FORMAT(created_at, '%Y-%m') AS month_key, COUNT(*) AS total FROM projects WHERE ${allCompanies ? '1=1' : 'company_id = ?'} AND created_at >= DATE_SUB(CURDATE(), INTERVAL 11 MONTH) GROUP BY month_key ORDER BY month_key`, params),
       pool.execute<RowDataPacket[]>(`SELECT DATE_FORMAT(completed_at, '%Y-%m') AS month_key, COUNT(*) AS total FROM tasks WHERE ${allCompanies ? '1=1' : 'company_id = ?'} AND completed_at IS NOT NULL AND completed_at >= DATE_SUB(CURDATE(), INTERVAL 11 MONTH) GROUP BY month_key ORDER BY month_key`, params),
       pool.execute<RowDataPacket[]>(`SELECT t.id, t.title, t.status, t.priority, t.due_date, p.name AS project_name, u.full_name AS assignee_name FROM tasks t JOIN projects p ON p.id=t.project_id LEFT JOIN (SELECT task_id, MIN(employee_id) AS employee_id FROM task_assignees GROUP BY task_id) ta ON ta.task_id=t.id LEFT JOIN employees e ON e.id=ta.employee_id LEFT JOIN users u ON u.id=e.user_id WHERE ${allCompanies ? '1=1' : 't.company_id = ?'} AND t.status NOT IN ('completed','cancelled') ORDER BY t.due_date IS NULL, t.due_date ASC LIMIT 8`, params),
-      pool.execute<RowDataPacket[]>(`SELECT e.id, u.full_name, e.designation, COUNT(ta.task_id) AS task_count, SUM(t.status='completed') AS completed_count FROM employees e JOIN users u ON u.id=e.user_id LEFT JOIN task_assignees ta ON ta.employee_id=e.id AND ta.assigned_at >= DATE_SUB(CURDATE(), INTERVAL WEEKDAY(CURDATE()) DAY) LEFT JOIN tasks t ON t.id=ta.task_id AND t.status NOT IN ('cancelled') WHERE ${allCompanies ? '1=1' : 'e.company_id = ?'} AND e.employment_status='active' GROUP BY e.id, u.full_name, e.designation ORDER BY task_count DESC LIMIT 5`, params),
+      pool.execute<RowDataPacket[]>(`SELECT e.id, u.full_name, e.designation, COUNT(t.id) AS task_count, SUM(t.status='completed') AS completed_count FROM employees e JOIN users u ON u.id=e.user_id LEFT JOIN task_assignees ta ON ta.employee_id=e.id AND ta.assigned_at >= ? LEFT JOIN tasks t ON t.id=ta.task_id AND t.company_id=e.company_id AND t.status NOT IN ('cancelled') WHERE ${allCompanies ? '1=1' : 'e.company_id = ?'} AND e.employment_status='active' GROUP BY e.id, u.full_name, e.designation ORDER BY task_count DESC LIMIT 5`, allCompanies ? [weekStart] : [weekStart, req.user!.companyId!]),
     ]);
     const count = (result: any) => number(result[0][0]?.total);
     const activeEmployees = count(employees);

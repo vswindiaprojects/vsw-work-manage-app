@@ -99,12 +99,15 @@ async function readError(response: Response) {
   }
 }
 
-export default function EnterpriseModulesPage({ apiBase, section }: { apiBase?: string; section: string }) {
+const NEEDS_SIGN_IN = 'Sign in to open this module. Workspace data is only available after you sign in.';
+
+export default function EnterpriseModulesPage({ apiBase, section, onSignIn }: { apiBase?: string; section: string; onSignIn?: () => void }) {
   const base = (apiBase ?? process.env.NEXT_PUBLIC_API_URL ?? '').replace(/\/$/, '');
   const kind = sectionKind(section);
 
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [needsSignIn, setNeedsSignIn] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [role, setRole] = useState('');
   const [userId, setUserId] = useState(0);
@@ -112,10 +115,21 @@ export default function EnterpriseModulesPage({ apiBase, section }: { apiBase?: 
   const [employees, setEmployees] = useState<EmployeeOption[]>([]);
 
   useEffect(() => {
+    const retry = () => setAttempt((value) => value + 1);
+    window.addEventListener('worksphere:session-updated', retry);
+    window.addEventListener('worksphere:session-expired', retry);
+    return () => {
+      window.removeEventListener('worksphere:session-updated', retry);
+      window.removeEventListener('worksphere:session-expired', retry);
+    };
+  }, []);
+
+  useEffect(() => {
     let cancelled = false;
     (async () => {
       setStatus('loading');
       setLoadError(null);
+      setNeedsSignIn(false);
       if (!base) {
         setLoadError('The API address is not configured. Set NEXT_PUBLIC_API_URL for this deployment.');
         setStatus('error');
@@ -123,7 +137,8 @@ export default function EnterpriseModulesPage({ apiBase, section }: { apiBase?: 
       }
       const token = readToken();
       if (!token) {
-        setLoadError('Your session has expired. Sign in again to open this module.');
+        setNeedsSignIn(true);
+        setLoadError(NEEDS_SIGN_IN);
         setStatus('error');
         return;
       }
@@ -132,6 +147,14 @@ export default function EnterpriseModulesPage({ apiBase, section }: { apiBase?: 
           headers: { Authorization: `Bearer ${token}` },
           credentials: 'include',
         });
+        if (response.status === 401) {
+          if (!cancelled) {
+            setNeedsSignIn(true);
+            setLoadError(NEEDS_SIGN_IN);
+            setStatus('error');
+          }
+          return;
+        }
         if (!response.ok) throw new Error(await readError(response));
         const payload = await response.json() as { data?: Record<string, unknown> };
         if (cancelled) return;
@@ -163,7 +186,14 @@ export default function EnterpriseModulesPage({ apiBase, section }: { apiBase?: 
                 })
                 .filter((item): item is EmployeeOption => item !== null);
             }
-          } else if (empResponse.status === 401 || empResponse.status === 403) {
+          } else if (empResponse.status === 401) {
+            if (!cancelled) {
+              setNeedsSignIn(true);
+              setLoadError(NEEDS_SIGN_IN);
+              setStatus('error');
+            }
+            return;
+          } else if (empResponse.status === 403) {
             throw new Error(await readError(empResponse));
           }
         }
@@ -180,7 +210,7 @@ export default function EnterpriseModulesPage({ apiBase, section }: { apiBase?: 
       }
     })();
     return () => { cancelled = true; };
-  }, [base, attempt]);
+  }, [base, attempt, section]);
 
   const authHeaders = useCallback((): Record<string, string> => {
     const token = readToken();
@@ -256,12 +286,19 @@ export default function EnterpriseModulesPage({ apiBase, section }: { apiBase?: 
           <p className="enterprise-loading panel">Loading {section.toLowerCase()}…</p>
         ) : (
           <div className="enterprise-empty panel">
-            <strong>This module could not be opened</strong>
+            <strong>{needsSignIn ? 'Sign in to open this module' : 'This module could not be opened'}</strong>
             <span>{loadError ?? 'Try reloading this module.'}</span>
             {loadError && <Alert tone="error">{loadError}</Alert>}
-            <button type="button" className="primary-button" onClick={() => setAttempt((value) => value + 1)}>
-              <RefreshCw size={14} /> Try again
-            </button>
+            <div className="enterprise-actions">
+              {needsSignIn && onSignIn && (
+                <button type="button" className="primary-button" onClick={onSignIn}>
+                  Sign in
+                </button>
+              )}
+              <button type="button" className={needsSignIn && onSignIn ? 'enterprise-button' : 'primary-button'} onClick={() => setAttempt((value) => value + 1)}>
+                <RefreshCw size={14} /> Try again
+              </button>
+            </div>
           </div>
         )}
       </section>

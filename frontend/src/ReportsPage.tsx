@@ -28,7 +28,10 @@ const labels: Record<string, string> = {
   department: 'Department', billable: 'Billable', assignees: 'Assignees', deadline: 'Deadline',
 };
 
-export default function ReportsPage({ apiBase }: { apiBase?: string }) {
+const clientReportTypes = new Set<string>(['project-performance', 'project-progress', 'task-completion', 'client-reports']);
+
+export default function ReportsPage({ apiBase, role = '' }: { apiBase?: string; role?: string }) {
+  const options = role === 'client' ? reportOptions.filter(([value]) => clientReportTypes.has(value)) : reportOptions;
   const [filters, setFilters] = useState<Filters>({ projects: [], employees: [] });
   const [type, setType] = useState<string>('project-performance');
   const [from, setFrom] = useState(() => `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}-01`);
@@ -73,6 +76,9 @@ export default function ReportsPage({ apiBase }: { apiBase?: string }) {
   }, [apiBase, employeeId, from, projectId, to, type]);
 
   useEffect(() => { void loadFilters(); }, [loadFilters]);
+  useEffect(() => {
+    if (role === 'client' && !clientReportTypes.has(type)) setType('project-performance');
+  }, [role, type]);
   useEffect(() => { void loadReport(); }, [loadReport]);
 
   const numericColumns = useMemo(() => {
@@ -133,7 +139,7 @@ export default function ReportsPage({ apiBase }: { apiBase?: string }) {
       <div className="panel-heading"><div><h2>Advanced reporting</h2><p>Interactive views calculated from authorized database records.</p></div><button onClick={() => void loadReport()} aria-label="Refresh report"><RefreshCw size={16} /></button></div>
       {error && <div className="client-error">{error}<button onClick={() => setError('')} aria-label="Dismiss">×</button></div>}
       <div className="report-filters">
-        <label>Report<select value={type} onChange={(event) => setType(event.target.value)}>{reportOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
+        <label>Report<select value={type} onChange={(event) => setType(event.target.value)}>{options.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
         <label>From<input type="date" value={from} max={to} onChange={(event) => setFrom(event.target.value)} /></label>
         <label>To<input type="date" value={to} min={from} onChange={(event) => setTo(event.target.value)} /></label>
         <label>Project<select value={projectId} onChange={(event) => setProjectId(event.target.value)}><option value="">All authorized projects</option>{filters.projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}</select></label>
@@ -148,7 +154,7 @@ export default function ReportsPage({ apiBase }: { apiBase?: string }) {
       </div>}
     </article>
     {report && <article className="panel report-chart-panel">
-      <div className="panel-heading"><div><h2>{reportOptions.find(([value]) => value === type)?.[1] ?? 'Report'} chart</h2><p>Showing up to 20 matching records.</p></div><label>Metric<select value={metric} onChange={(event) => setMetric(event.target.value)}>{numericColumns.map((column) => <option key={column} value={column}>{labels[column] ?? column}</option>)}</select></label></div>
+      <div className="panel-heading"><div><h2>{options.find(([value]) => value === type)?.[1] ?? 'Report'} chart</h2><p>Showing up to 20 matching records.</p></div><label>Metric<select value={metric} onChange={(event) => setMetric(event.target.value)}>{numericColumns.map((column) => <option key={column} value={column}>{labels[column] ?? column}</option>)}</select></label></div>
       {numericColumns.length && report.rows.length ? <div className="report-chart"><ResponsiveContainer width="100%" height="100%"><BarChart data={chartRows} margin={{ top: 8, right: 12, left: 0, bottom: 52 }}><CartesianGrid strokeDasharray="3 3" vertical={false} /><XAxis dataKey="name" angle={-25} textAnchor="end" interval={0} tick={{ fontSize: 11 }} /><YAxis /><Tooltip /><Bar dataKey="value" name={labels[metric] ?? metric} fill="#6258e8" radius={[5,5,0,0]} /></BarChart></ResponsiveContainer></div> : <p className="client-phone">No chartable records for these filters.</p>}
     </article>}
     {report && <article className="panel report-table-panel"><div className="panel-heading"><div><h2>Report details</h2><p>Database results are capped at 1,000 rows.</p></div></div><div className="clients-table-wrap"><table className="clients-table"><thead><tr>{report.rows[0] && Object.keys(report.rows[0]).map((column) => <th key={column}>{labels[column] ?? column}</th>)}</tr></thead><tbody>{report.rows.map((row, index) => <tr key={String(row.projectId ?? row.taskId ?? row.employeeId ?? row.riskId ?? row.issueId ?? row.timeEntryId ?? index)}>{Object.entries(row).map(([key, value]) => <td key={key}>{typeof value === 'boolean' ? value ? 'Yes' : 'No' : value == null ? '—' : typeof value === 'object' ? JSON.stringify(value) : String(value).slice(0, 180)}</td>)}</tr>)}</tbody></table>{!report.rows.length && <div className="empty-state"><FileBarChart2 size={18} /><strong>No matching records</strong><span>Adjust the report or date filters.</span></div>}</div></article>}

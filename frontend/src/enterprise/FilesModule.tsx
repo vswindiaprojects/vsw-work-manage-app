@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { Download, FileText, RefreshCw, Trash2, Upload } from 'lucide-react';
 import { Alert, FilePreviewDialog, Modal, canPreviewMime, formatBytes, formatDateTime, isManagerRole } from './shared';
@@ -26,6 +26,7 @@ export default function FilesModule({ ctx }: { ctx: EnterpriseContext }) {
   const [versions, setVersions] = useState<Row[]>([]);
   const [versionsLoading, setVersionsLoading] = useState(false);
   const [versionsError, setVersionsError] = useState<string | null>(null);
+  const versionsRequest = useRef(0);
 
   useEffect(() => {
     if (!ctx.projects.length) {
@@ -41,6 +42,7 @@ export default function FilesModule({ ctx }: { ctx: EnterpriseContext }) {
       const rows = await ctx.api<Row[]>(`/api/files/projects/${pid}`);
       setFiles(Array.isArray(rows) ? rows : []);
       setLoadedProject(pid);
+      setError(null);
     } catch (err) {
       setError(errorMessage(err));
     } finally {
@@ -57,6 +59,8 @@ export default function FilesModule({ ctx }: { ctx: EnterpriseContext }) {
       return undefined;
     }
     let cancelled = false;
+    setFiles([]);
+    setLoadedProject(null);
     setLoading(true);
     (async () => {
       try {
@@ -64,6 +68,7 @@ export default function FilesModule({ ctx }: { ctx: EnterpriseContext }) {
         if (cancelled) return;
         setFiles(Array.isArray(rows) ? rows : []);
         setLoadedProject(projectId);
+        setError(null);
       } catch (err) {
         if (!cancelled) setError(errorMessage(err));
       } finally {
@@ -126,23 +131,42 @@ export default function FilesModule({ ctx }: { ctx: EnterpriseContext }) {
     }
   }
 
+  async function handleDownload(url: string, name: string) {
+    setError(null);
+    try {
+      await ctx.downloadUrl(url, name);
+    } catch (err) {
+      setError(errorMessage(err));
+    }
+  }
+
   async function loadVersions(row: Row) {
+    const requestId = versionsRequest.current + 1;
+    versionsRequest.current = requestId;
     setVersionsFor(row);
     setVersions([]);
     setVersionsError(null);
     setVersionsLoading(true);
     try {
       const data = await ctx.api<Row[]>(`/api/files/${row.id}/versions`);
+      if (versionsRequest.current !== requestId) return;
       setVersions(Array.isArray(data) ? data : []);
     } catch (err) {
+      if (versionsRequest.current !== requestId) return;
       setVersionsError(errorMessage(err));
     } finally {
-      setVersionsLoading(false);
+      if (versionsRequest.current === requestId) setVersionsLoading(false);
     }
+  }
+
+  function closeVersions() {
+    versionsRequest.current += 1;
+    setVersionsFor(null);
   }
 
   const project = ctx.projects.find((item) => item.id === projectId);
   const readOnly = ctx.role === 'client';
+  const canManageAll = isManagerRole(ctx.role) || ctx.role === 'super_admin';
   const loaded = loadedProject === projectId;
 
   return (
@@ -206,7 +230,7 @@ export default function FilesModule({ ctx }: { ctx: EnterpriseContext }) {
 
           {loading || (!loaded && !error) ? (
             <p className="enterprise-muted">Loading files…</p>
-          ) : files.length === 0 ? (
+          ) : !loaded ? null : files.length === 0 ? (
             <div className="enterprise-empty">
               <FileText size={22} />
               <strong>No files in {project?.name ?? 'this project'} yet</strong>
@@ -215,7 +239,7 @@ export default function FilesModule({ ctx }: { ctx: EnterpriseContext }) {
           ) : (
             <div className="enterprise-records">
               {files.map((row) => {
-                const editable = !readOnly && (isManagerRole(ctx.role) || Number(row.uploadedById) === ctx.userId);
+                const editable = !readOnly && (canManageAll || Number(row.uploadedById) === ctx.userId);
                 const name = String(row.name ?? '');
                 const mimeType = String(row.mimeType ?? '');
                 const extension = name.includes('.') ? name.split('.').pop()!.toUpperCase() : 'FILE';
@@ -239,7 +263,7 @@ export default function FilesModule({ ctx }: { ctx: EnterpriseContext }) {
                       {canPreviewMime(mimeType) && (
                         <button type="button" className="enterprise-button" onClick={() => setPreview({ fileId: Number(row.id), name: String(row.name), mimeType })}>Preview</button>
                       )}
-                      <button type="button" className="enterprise-button" onClick={() => void ctx.downloadUrl(`/api/files/${row.id}/download`, row.name)}>
+                      <button type="button" className="enterprise-button" onClick={() => void handleDownload(`/api/files/${row.id}/download`, String(row.name))}>
                         <Download size={14} /> Download
                       </button>
                       <button type="button" className="enterprise-button" onClick={() => void loadVersions(row)}>Versions ({row.currentVersion})</button>
@@ -272,19 +296,8 @@ export default function FilesModule({ ctx }: { ctx: EnterpriseContext }) {
         </>
       )}
 
-      {preview && (
-        <FilePreviewDialog
-          ctx={ctx}
-          fileId={preview.fileId}
-          name={preview.name}
-          mimeType={preview.mimeType}
-          version={preview.version}
-          onClose={() => setPreview(null)}
-        />
-      )}
-
       {versionsFor && (
-        <Modal title={`Version history · ${versionsFor.name}`} onClose={() => setVersionsFor(null)} wide>
+        <Modal title={`Version history · ${versionsFor.name}`} onClose={closeVersions} wide>
           {versionsLoading ? (
             <p className="enterprise-muted">Loading versions…</p>
           ) : versionsError ? (
@@ -316,7 +329,7 @@ export default function FilesModule({ ctx }: { ctx: EnterpriseContext }) {
                           Preview
                         </button>
                       )}
-                      <button type="button" className="enterprise-button" onClick={() => void ctx.downloadUrl(`/api/files/${versionsFor.id}/download?version=${version.versionNumber}`, version.name)}>Download</button>
+                      <button type="button" className="enterprise-button" onClick={() => void handleDownload(`/api/files/${versionsFor.id}/download?version=${version.versionNumber}`, String(version.name))}>Download</button>
                     </div>
                   </article>
                 );
@@ -324,9 +337,20 @@ export default function FilesModule({ ctx }: { ctx: EnterpriseContext }) {
             </div>
           )}
           <footer className="enterprise-modal-footer">
-            <button type="button" className="primary-button" onClick={() => setVersionsFor(null)}>Close</button>
+            <button type="button" className="primary-button" onClick={closeVersions}>Close</button>
           </footer>
         </Modal>
+      )}
+
+      {preview && (
+        <FilePreviewDialog
+          ctx={ctx}
+          fileId={preview.fileId}
+          name={preview.name}
+          mimeType={preview.mimeType}
+          version={preview.version}
+          onClose={() => setPreview(null)}
+        />
       )}
     </section>
   );

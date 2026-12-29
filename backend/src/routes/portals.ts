@@ -7,12 +7,12 @@ const router = Router();
 router.use(authenticate);
 
 const portals: Record<string, { title: string; navigation: string[] }> = {
-  super_admin: { title: 'Global dashboard', navigation: ['Global dashboard', 'Users', 'Admins', 'Projects', 'Roles & permissions', 'System settings', 'Audit logs', 'Global reports', 'Notifications'] },
-  company_admin: { title: 'Workspace dashboard', navigation: ['Overview', 'Projects', 'My tasks', 'Clients', 'People', 'Resource planning', 'Calendar', 'Risks', 'Issues', 'Documents', 'Forms', 'Approvals', 'Reports', 'AI assistant', 'Settings'] },
-  project_manager: { title: 'Project dashboard', navigation: ['Project dashboard', 'Projects', 'My tasks', 'Team assignment', 'Budget', 'Milestones', 'Resource planning', 'Risks', 'Issues', 'Client communication', 'Forms', 'Reports', 'AI assistant'] },
-  team_leader: { title: 'Team dashboard', navigation: ['Team dashboard', 'Team members', 'My tasks', 'Workload', 'Resource planning', 'Calendar', 'Approvals', 'Issues', 'Reports', 'AI assistant'] },
-  employee: { title: 'My dashboard', navigation: ['My dashboard', 'My tasks', 'My projects', 'Calendar', 'Time tracking', 'File upload', 'Comments', 'Resource planning', 'Reports', 'AI assistant', 'Inbox', 'Assigned forms'] },
-  client: { title: 'Client dashboard', navigation: ['Client dashboard', 'My projects', 'Milestones', 'Documents', 'Approvals', 'Feedback', 'Communication', 'Reports'] },
+  super_admin: { title: 'Global dashboard', navigation: ['Global dashboard', 'Users', 'Admins', 'Projects', 'Roles & permissions', 'System settings', 'Audit logs', 'Global reports', 'Billing', 'Notifications'] },
+  company_admin: { title: 'Workspace dashboard', navigation: ['Overview', 'Projects', 'My tasks', 'Clients', 'People', 'Team assignment', 'Attendance', 'Time tracking', 'Resource planning', 'Calendar', 'Risks', 'Issues', 'Documents', 'Forms', 'Approvals', 'Billing', 'Reports', 'AI assistant', 'Goals & OKRs', 'Automation', 'Inbox', 'Settings'] },
+  project_manager: { title: 'Project dashboard', navigation: ['Project dashboard', 'Projects', 'My tasks', 'Team assignment', 'Milestones', 'Resource planning', 'Calendar', 'Risks', 'Issues', 'Documents', 'Client communication', 'Forms', 'Reports', 'AI assistant'] },
+  team_leader: { title: 'Team dashboard', navigation: ['Team dashboard', 'Team members', 'My tasks', 'Workload', 'Resource planning', 'Calendar', 'Approvals', 'Issues', 'Documents', 'Assigned forms', 'Reports', 'AI assistant'] },
+  employee: { title: 'My dashboard', navigation: ['My dashboard', 'My tasks', 'My projects', 'Attendance', 'Calendar', 'Time tracking', 'My leave', 'File upload', 'Comments', 'Issues', 'Resource planning', 'Reports', 'AI assistant', 'Inbox', 'Assigned forms'] },
+  client: { title: 'Client dashboard', navigation: ['Client dashboard', 'My projects', 'Milestones', 'Documents', 'Approvals', 'Feedback', 'Communication', 'Billing', 'Reports'] },
 };
 
 router.get('/me', async (req, res, next) => {

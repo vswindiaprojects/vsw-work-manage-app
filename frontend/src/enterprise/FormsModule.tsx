@@ -87,6 +87,7 @@ export default function FormsModule({ ctx }: { ctx: EnterpriseContext }) {
   const [submissionsNotice, setSubmissionsNotice] = useState<string | null>(null);
   const [reviewBusy, setReviewBusy] = useState<number | null>(null);
   const [historyMap, setHistoryMap] = useState<Record<number, HistoryState>>({});
+  const submissionsRequest = useRef(0);
 
   // Fill form
   const [fillForm, setFillForm] = useState<Row | null>(null);
@@ -94,14 +95,17 @@ export default function FormsModule({ ctx }: { ctx: EnterpriseContext }) {
   const [fillFileNames, setFillFileNames] = useState<Record<string, string>>({});
   const [fillProjectId, setFillProjectId] = useState('');
   const [fillUploading, setFillUploading] = useState<string | null>(null);
+  const fillUploadingRef = useRef(false);
   const [fillSubmitting, setFillSubmitting] = useState(false);
   const [fillError, setFillError] = useState<string | null>(null);
 
   const load = useCallback(async (showSpinner = true) => {
     if (showSpinner) setLoading(true);
+    setError(null);
     try {
       const rows = await ctx.api<Row[]>('/api/forms');
       setForms(Array.isArray(rows) ? rows : []);
+      setError(null);
     } catch (err) {
       setError(errorMessage(err));
     } finally {
@@ -167,9 +171,12 @@ export default function FormsModule({ ctx }: { ctx: EnterpriseContext }) {
   }
 
   function addField() {
-    const uid = nextUid();
-    const key = `field_${fieldCounter.current++}`;
-    setBuilderFields((items) => [...items, { uid, key, label: '', type: 'text', required: false, optionsText: '' }]);
+    setBuilderFields((items) => {
+      if (items.length >= 100) return items;
+      const uid = nextUid();
+      const key = `field_${fieldCounter.current++}`;
+      return [...items, { uid, key, label: '', type: 'text', required: false, optionsText: '' }];
+    });
   }
 
   function updateField(uid: string, patch: Partial<BuilderField>) {
@@ -195,14 +202,20 @@ export default function FormsModule({ ctx }: { ctx: EnterpriseContext }) {
     const name = builderName.trim();
     if (name.length < 2) { setBuilderError('Form name must be at least 2 characters.'); return; }
     if (builderFields.length === 0) { setBuilderError('Add at least one field to the form.'); return; }
+    if (builderFields.length > 100) { setBuilderError('A form can have at most 100 fields.'); return; }
+    if (name.length > 180) { setBuilderError('Form name must be 180 characters or fewer.'); return; }
+    if (builderDescription.trim().length > 12000) { setBuilderError('Description must be 12,000 characters or fewer.'); return; }
     const fields: FieldDef[] = [];
     for (let index = 0; index < builderFields.length; index += 1) {
       const item = builderFields[index];
       const label = item.label.trim();
       if (!label) { setBuilderError(`Field ${index + 1} needs a label.`); return; }
+      if (label.length > 160) { setBuilderError(`Field ${index + 1} label must be 160 characters or fewer.`); return; }
       if (CHOICE_TYPES.has(item.type)) {
         const options = parseOptions(item.optionsText);
         if (options.length === 0) { setBuilderError(`"${label}" needs at least one option (separate options with commas).`); return; }
+        if (options.length > 100) { setBuilderError(`"${label}" can have at most 100 options.`); return; }
+        if (options.some((option) => option.length > 120)) { setBuilderError(`Each option for "${label}" must be 120 characters or fewer.`); return; }
         fields.push({ key: item.key, label, type: item.type, required: item.required, options });
       } else {
         fields.push({ key: item.key, label, type: item.type, required: item.required });
@@ -346,7 +359,15 @@ export default function FormsModule({ ctx }: { ctx: EnterpriseContext }) {
     setSubmissionsForm((current) => (current && current.id === formId ? { ...current, submissionCount: Math.max(0, Number(current.submissionCount ?? 0) + delta) } : current));
   }
 
+  function closeSubmissions() {
+    submissionsRequest.current += 1;
+    setSubmissionsForm(null);
+    setSubmissionsLoading(false);
+  }
+
   async function openSubmissions(row: Row) {
+    const requestId = submissionsRequest.current + 1;
+    submissionsRequest.current = requestId;
     setSubmissionsForm(row);
     setSubmissions([]);
     setSubmissionsError(null);
@@ -355,11 +376,13 @@ export default function FormsModule({ ctx }: { ctx: EnterpriseContext }) {
     setSubmissionsLoading(true);
     try {
       const rows = await ctx.api<Row[]>(`/api/forms/${row.id}/submissions`);
+      if (requestId !== submissionsRequest.current) return;
       setSubmissions(Array.isArray(rows) ? rows : []);
     } catch (err) {
+      if (requestId !== submissionsRequest.current) return;
       setSubmissionsError(errorMessage(err));
     } finally {
-      setSubmissionsLoading(false);
+      if (requestId === submissionsRequest.current) setSubmissionsLoading(false);
     }
   }
 
@@ -434,11 +457,14 @@ export default function FormsModule({ ctx }: { ctx: EnterpriseContext }) {
   }
 
   async function exportSubmissions(row: Row, format: 'xlsx' | 'pdf' | 'csv') {
-    setError(null);
+    const inSubmissions = submissionsForm?.id === row.id;
+    if (inSubmissions) setSubmissionsError(null);
+    else setError(null);
     try {
       await ctx.downloadUrl(`/api/forms/${row.id}/submissions/export?format=${format}`, `form-${row.id}-submissions.${format}`);
     } catch (err) {
-      setError(errorMessage(err));
+      if (inSubmissions) setSubmissionsError(errorMessage(err));
+      else setError(errorMessage(err));
     }
   }
 
@@ -453,7 +479,7 @@ export default function FormsModule({ ctx }: { ctx: EnterpriseContext }) {
   }
 
   function closeFill() {
-    if (fillSubmitting) return;
+    if (fillSubmitting || fillUploading !== null) return;
     setFillForm(null);
     setFillError(null);
   }
@@ -467,10 +493,12 @@ export default function FormsModule({ ctx }: { ctx: EnterpriseContext }) {
   }
 
   async function uploadFillFile(field: FieldDef, file: File) {
+    if (fillUploadingRef.current) return;
     if (!fillProjectId) {
       setFillError('Choose a project for uploaded files first.');
       return;
     }
+    fillUploadingRef.current = true;
     setFillUploading(field.key);
     setFillError(null);
     try {
@@ -482,6 +510,7 @@ export default function FormsModule({ ctx }: { ctx: EnterpriseContext }) {
     } catch (err) {
       setFillError(errorMessage(err));
     } finally {
+      fillUploadingRef.current = false;
       setFillUploading(null);
     }
   }
@@ -629,12 +658,12 @@ export default function FormsModule({ ctx }: { ctx: EnterpriseContext }) {
               </button>
             </div>
           )}
-          <label className={`enterprise-button inline-file-button ${uploading || fillSubmitting || !fillProjectId ? 'is-disabled' : ''}`}>
+          <label className={`enterprise-button inline-file-button ${fillUploading !== null || fillSubmitting || !fillProjectId ? 'is-disabled' : ''}`}>
             {uploading ? 'Uploading…' : fileId > 0 ? 'Replace file' : 'Choose file'}
             <input
               type="file"
               accept={ACCEPT_ATTR}
-              disabled={fillSubmitting || uploading || !fillProjectId}
+              disabled={fillSubmitting || fillUploading !== null || !fillProjectId}
               onChange={(event) => {
                 const file = event.target.files?.[0];
                 event.target.value = '';
@@ -705,7 +734,7 @@ export default function FormsModule({ ctx }: { ctx: EnterpriseContext }) {
 
       {loading ? (
         <p className="enterprise-muted">Loading forms…</p>
-      ) : forms.length === 0 ? (
+      ) : error && forms.length === 0 ? null : forms.length === 0 ? (
         <div className="enterprise-empty">
           <strong>{manager ? 'No forms yet' : 'No forms assigned to you'}</strong>
           <span>{manager ? 'Use “New form” to open the builder and create your first form.' : 'When a project manager assigns an active form to you or your project, it will appear here.'}</span>
@@ -777,6 +806,7 @@ export default function FormsModule({ ctx }: { ctx: EnterpriseContext }) {
                   <small>Created by {row.createdByName || 'Unknown'} · Updated {formatDateTime(row.updatedAt ?? row.createdAt)}</small>
                 </div>
                 <div className="enterprise-actions enterprise-actions-col">
+                  {active && <button type="button" className="primary-button" onClick={() => openFill(row)}>Fill form</button>}
                   <button type="button" className="enterprise-button" onClick={() => openEditForm(row)}>Edit form</button>
                   <button type="button" className="enterprise-button" onClick={() => void openAssignments(row)}>Assign</button>
                   <button type="button" className="enterprise-button" onClick={() => void openSubmissions(row)}>Submissions ({Number(row.submissionCount ?? 0)})</button>
@@ -816,7 +846,7 @@ export default function FormsModule({ ctx }: { ctx: EnterpriseContext }) {
                   <h4>Fields ({builderFields.length})</h4>
                   <small>Each field has a label, an input type, and an optional required flag.</small>
                 </div>
-                <button type="button" className="enterprise-button" onClick={addField} disabled={savingForm}><Plus size={14} /> Add field</button>
+                <button type="button" className="enterprise-button" onClick={addField} disabled={savingForm || builderFields.length >= 100}><Plus size={14} /> Add field</button>
               </div>
               {builderFields.length === 0 && <p className="enterprise-muted">No fields yet. Add at least one field.</p>}
               {builderFields.map((item, index) => (
@@ -904,7 +934,7 @@ export default function FormsModule({ ctx }: { ctx: EnterpriseContext }) {
             <h4>Current assignments ({assignments.length})</h4>
             {assignLoading ? (
               <p className="enterprise-muted">Loading assignments…</p>
-            ) : assignments.length === 0 ? (
+            ) : assignError && assignments.length === 0 ? null : assignments.length === 0 ? (
               <p className="enterprise-muted">This form is not assigned to any project or employee yet.</p>
             ) : (
               <div className="enterprise-assignment-list">
@@ -933,7 +963,7 @@ export default function FormsModule({ ctx }: { ctx: EnterpriseContext }) {
       )}
 
       {submissionsForm && (
-        <Modal title={`${manager ? 'Submissions' : 'My submissions'} · ${submissionsForm.name}`} onClose={() => setSubmissionsForm(null)} wide>
+        <Modal title={`${manager ? 'Submissions' : 'My submissions'} · ${submissionsForm.name}`} onClose={closeSubmissions} wide>
           {manager && (
             <div className="enterprise-actions">
               <button type="button" className="enterprise-button" onClick={() => void exportSubmissions(submissionsForm, 'xlsx')}>Export Excel</button>
@@ -945,7 +975,7 @@ export default function FormsModule({ ctx }: { ctx: EnterpriseContext }) {
           {submissionsNotice && <Alert tone="success" onDismiss={() => setSubmissionsNotice(null)}>{submissionsNotice}</Alert>}
           {submissionsLoading ? (
             <p className="enterprise-muted">Loading submissions…</p>
-          ) : submissions.length === 0 ? (
+          ) : submissionsError && submissions.length === 0 ? null : submissions.length === 0 ? (
             <div className="enterprise-empty">
               <strong>No submissions yet</strong>
               <span>{manager ? 'Submissions will appear here once assigned people fill in this form.' : 'Fill in the form to create your first submission.'}</span>
@@ -1016,7 +1046,7 @@ export default function FormsModule({ ctx }: { ctx: EnterpriseContext }) {
             </div>
           )}
           <footer className="enterprise-modal-footer">
-            <button type="button" className="primary-button" onClick={() => setSubmissionsForm(null)}>Close</button>
+            <button type="button" className="primary-button" onClick={closeSubmissions}>Close</button>
           </footer>
         </Modal>
       )}
@@ -1038,7 +1068,7 @@ export default function FormsModule({ ctx }: { ctx: EnterpriseContext }) {
             {fillFields.length === 0 && <p className="enterprise-muted">This form has no fields.</p>}
             {fillFields.map((field) => <div className="enterprise-fill-field" key={field.key}>{renderFillField(field)}</div>)}
             <div className="enterprise-modal-footer">
-              <button type="button" className="enterprise-button" onClick={closeFill} disabled={fillSubmitting}>Cancel</button>
+              <button type="button" className="enterprise-button" onClick={closeFill} disabled={fillSubmitting || fillUploading !== null}>Cancel</button>
               <button type="submit" className="primary-button" disabled={fillSubmitting || fillUploading !== null}>
                 <Upload size={14} /> {fillSubmitting ? 'Submitting…' : 'Submit form'}
               </button>

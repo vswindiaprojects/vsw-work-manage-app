@@ -11,6 +11,7 @@ const examples = [
   'Which tasks are overdue?',
 ];
 const headers = () => ({ Authorization: `Bearer ${localStorage.getItem('worksphere_access_token') ?? ''}` });
+const currentMonth = () => { const now = new Date(); return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`; };
 
 export default function AIProjectAssistantPage({ apiBase }: { apiBase?: string }) {
   const [question, setQuestion] = useState('');
@@ -53,7 +54,7 @@ export default function AIProjectAssistantPage({ apiBase }: { apiBase?: string }
       <div className="assistant-privacy"><Sparkles size={16} /><span>Only a minimized summary of records you can access is sent to Google AI. Attachments, credentials, emails, and descriptions are excluded. Answers are generated live; unavailable AI is reported, never simulated.</span></div>
       {error && <div className="client-error">{error}<button onClick={() => setError('')} aria-label="Dismiss">×</button></div>}
       <div className="assistant-examples">{examples.map((example) => <button key={example} disabled={busy} onClick={() => void request('ask', { question: example })}><MessageCircle size={14} />{example}</button>)}</div>
-      <div className="assistant-actions"><button className="select-button" disabled={busy} onClick={() => void request('summary')}><Sparkles size={15} />Project health summary</button><button className="select-button" disabled={busy} onClick={() => void request('report', { month: new Date().toISOString().slice(0, 7) })}>Generate this month’s report</button></div>
+      <div className="assistant-actions"><button className="select-button" disabled={busy} onClick={() => void request('summary')}><Sparkles size={15} />Project health summary</button><button className="select-button" disabled={busy} onClick={() => void request('report', { month: currentMonth() })}>Generate this month’s report</button></div>
       <form className="assistant-question" onSubmit={submit}><input maxLength={2000} value={question} onChange={(event) => setQuestion(event.target.value)} placeholder="Ask a question about your workspace…" /><button className="primary-button" disabled={busy || question.trim().length < 3}><Send size={15} />{busy ? 'Thinking…' : 'Ask'}</button></form>
     </article>
     <div className="assistant-answers">{answers.map((answer, index) => <article className="panel assistant-answer" key={`${answer.generatedAt}-${index}`}><div className="panel-heading"><div><h3>Workspace answer</h3><small>{answer.provider} · {new Date(answer.generatedAt).toLocaleString()}</small></div><Bot size={18} /></div><p>{answer.answer}</p></article>)}</div>

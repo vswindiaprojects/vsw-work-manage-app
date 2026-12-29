@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { Plus, RefreshCw, Trash2 } from 'lucide-react';
 import { Alert, HistoryList, Modal, RISK_STATUSES, formatDateOnly, isManagerRole, isOverdue, labelValue, toneClass } from './shared';
@@ -66,7 +66,7 @@ function formFromRow(row: Row): RiskForm {
 }
 
 export default function RisksModule({ ctx }: { ctx: EnterpriseContext }) {
-  const manager = isManagerRole(ctx.role);
+  const manager = isManagerRole(ctx.role) || ctx.role === 'super_admin';
   const [risks, setRisks] = useState<Row[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -87,12 +87,15 @@ export default function RisksModule({ ctx }: { ctx: EnterpriseContext }) {
   const [history, setHistory] = useState<Row[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyError, setHistoryError] = useState<string | null>(null);
+  const historyRequest = useRef(0);
 
   const load = useCallback(async (showSpinner = true) => {
     if (showSpinner) setLoading(true);
+    setError(null);
     try {
       const rows = await ctx.api<Row[]>('/api/risks');
       setRisks(Array.isArray(rows) ? rows : []);
+      setError(null);
     } catch (err) {
       setError(errorMessage(err));
     } finally {
@@ -202,18 +205,27 @@ export default function RisksModule({ ctx }: { ctx: EnterpriseContext }) {
   }
 
   async function openHistory(row: Row) {
+    const requestId = historyRequest.current + 1;
+    historyRequest.current = requestId;
     setHistoryFor(row);
     setHistory([]);
     setHistoryError(null);
     setHistoryLoading(true);
     try {
       const entries = await ctx.api<Row[]>(`/api/risks/${row.id}/history`);
+      if (historyRequest.current !== requestId) return;
       setHistory(Array.isArray(entries) ? entries : []);
     } catch (err) {
+      if (historyRequest.current !== requestId) return;
       setHistoryError(errorMessage(err));
     } finally {
-      setHistoryLoading(false);
+      if (historyRequest.current === requestId) setHistoryLoading(false);
     }
+  }
+
+  function closeHistory() {
+    historyRequest.current += 1;
+    setHistoryFor(null);
   }
 
   const stats = useMemo(() => {
@@ -308,7 +320,7 @@ export default function RisksModule({ ctx }: { ctx: EnterpriseContext }) {
 
       {loading ? (
         <p className="enterprise-muted">Loading risks…</p>
-      ) : risks.length === 0 ? (
+      ) : error && risks.length === 0 ? null : risks.length === 0 ? (
         <div className="enterprise-empty">
           <strong>No risks registered yet</strong>
           <span>{manager ? 'Use “New risk” to register the first risk for one of your projects.' : 'Risks added by project managers will appear here.'}</span>
@@ -453,10 +465,10 @@ export default function RisksModule({ ctx }: { ctx: EnterpriseContext }) {
       )}
 
       {historyFor && (
-        <Modal title={`Risk history · ${historyFor.title}`} onClose={() => setHistoryFor(null)} wide>
+        <Modal title={`Risk history · ${historyFor.title}`} onClose={closeHistory} wide>
           {historyLoading ? <p className="enterprise-muted">Loading history…</p> : historyError ? <Alert tone="error">{historyError}</Alert> : <HistoryList entries={history} />}
           <footer className="enterprise-modal-footer">
-            <button type="button" className="primary-button" onClick={() => setHistoryFor(null)}>Close</button>
+            <button type="button" className="primary-button" onClick={closeHistory}>Close</button>
           </footer>
         </Modal>
       )}

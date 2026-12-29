@@ -164,15 +164,13 @@ router.post('/register', async (req, res, next) => {
     userId = Number(user.insertId);
     activationToken = randomBytes(32).toString('base64url');
     await connection.execute('INSERT INTO auth_tokens (user_id,token_hash,purpose,expires_at) VALUES (?,?,\'activate_account\',DATE_ADD(UTC_TIMESTAMP(),INTERVAL 30 MINUTE))', [userId, sha256(activationToken)]);
+    await sendAuthEmail(email, 'Activate your WorkSphere account', `${appUrl()}/?activate=${encodeURIComponent(activationToken)}`);
     await connection.commit();
   } catch (error) {
     await connection.rollback();
     return next(error);
   } finally { connection.release(); }
-  try {
-    await sendAuthEmail(email, 'Activate your WorkSphere account', `${appUrl()}/?activate=${encodeURIComponent(activationToken)}`);
-    return res.status(202).json({ message: 'Check your email to activate your account.' });
-  } catch (error) { return next(error); }
+  return res.status(202).json({ message: 'Check your email to activate your account.' });
 });
 
 router.post('/activate', async (req, res, next) => {

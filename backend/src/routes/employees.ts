@@ -35,14 +35,34 @@ function companyId(req: Request, res: Response) {
   return req.user.companyId;
 }
 
+function readCompany(req: Request, res: Response) {
+  if (!['company_admin', 'project_manager', 'team_leader'].includes(req.user?.role ?? '') || !req.user?.companyId) {
+    res.status(403).json({ error: 'Employee directory is not available to your account.' });
+    return null;
+  }
+  return req.user.companyId;
+}
+
 router.get('/', async (req, res, next) => {
-  const company = companyId(req, res); if (!company) return;
+  const company = readCompany(req, res); if (!company) return;
   const search = String(req.query.q ?? '').trim().slice(0, 120);
   try {
-    const values: any[] = [company];
     let searchSql = '';
-    if (search) { searchSql = ' AND (u.full_name LIKE ? OR u.email LIKE ? OR e.employee_code LIKE ? OR e.designation LIKE ?)'; values.push(`%${search}%`, `%${search}%`, `%${search}%`, `%${search}%`); }
-    const [rows] = await pool.execute<RowDataPacket[]>(`SELECT e.id, e.employee_code AS employeeCode, e.designation, e.phone, e.joined_on AS joinedOn, e.employment_status AS employmentStatus, u.full_name AS fullName, u.email, u.status AS accountStatus, d.name AS department FROM employees e JOIN users u ON u.id=e.user_id LEFT JOIN departments d ON d.id=e.department_id AND d.company_id=e.company_id WHERE e.company_id=?${searchSql} ORDER BY u.full_name LIMIT 500`, values);
+    const searchValues: any[] = [];
+    if (search) { searchSql = ' AND (u.full_name LIKE ? OR u.email LIKE ? OR e.employee_code LIKE ? OR e.designation LIKE ?)'; searchValues.push(`%${search}%`, `%${search}%`, `%${search}%`, `%${search}%`); }
+    const role = req.user!.role;
+    if (role === 'company_admin') {
+      const [rows] = await pool.execute<RowDataPacket[]>(`SELECT e.id, e.employee_code AS employeeCode, e.designation, e.phone, e.joined_on AS joinedOn, e.employment_status AS employmentStatus, u.full_name AS fullName, u.email, u.status AS accountStatus, d.name AS department FROM employees e JOIN users u ON u.id=e.user_id LEFT JOIN departments d ON d.id=e.department_id AND d.company_id=e.company_id WHERE e.company_id=?${searchSql} ORDER BY u.full_name LIMIT 500`, [company, ...searchValues]);
+      return res.json({ data: rows });
+    }
+    let scopeSql = '';
+    const scopeValues: any[] = [];
+    if (role === 'project_manager') scopeSql = " AND e.employment_status <> 'inactive'";
+    if (role === 'team_leader') {
+      scopeSql = ' AND e.manager_id=(SELECT me.id FROM employees me WHERE me.user_id=? AND me.company_id=e.company_id)';
+      scopeValues.push(req.user!.id);
+    }
+    const [rows] = await pool.execute<RowDataPacket[]>(`SELECT e.id, e.employee_code AS employeeCode, e.designation, e.phone, e.joined_on AS joinedOn, e.employment_status AS employmentStatus, u.full_name AS fullName, u.email, d.name AS department FROM employees e JOIN users u ON u.id=e.user_id LEFT JOIN departments d ON d.id=e.department_id AND d.company_id=e.company_id WHERE e.company_id=?${scopeSql}${searchSql} ORDER BY u.full_name LIMIT 500`, [company, ...scopeValues, ...searchValues]);
     return res.json({ data: rows });
   } catch (error) { return next(error); }
 });

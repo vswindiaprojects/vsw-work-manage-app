@@ -34,8 +34,16 @@ function companyId(req: Request, res: Response) {
   return req.user.companyId;
 }
 
+function readCompany(req: Request, res: Response) {
+  if (!['company_admin', 'project_manager'].includes(req.user?.role ?? '') || !req.user?.companyId) {
+    res.status(403).json({ error: 'Client directory is not available to your account.' });
+    return null;
+  }
+  return req.user.companyId;
+}
+
 router.get('/', async (req, res, next) => {
-  const company = companyId(req, res);
+  const company = readCompany(req, res);
   if (!company) return;
   const search = String(req.query.q ?? '').trim().slice(0, 120);
   const status = ['active', 'inactive', 'prospect'].includes(String(req.query.status)) ? String(req.query.status) : null;

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { CalendarDays, Plus, RefreshCw, Trash2, Users } from 'lucide-react';
 
-type Resource = { employeeId: number; employeeCode: string; fullName: string; department: string | null; designation: string; weeklyCapacityHours: number; activeTasks: number; allocatedHours: number; minutesTracked: number; utilizationPercent: number; overAllocated: boolean };
+type Resource = { employeeId: number; employeeCode: string; fullName: string; department: string | null; designation: string; weeklyCapacityHours: number; activeTasks: number; allocatedHours: number; minutesTracked: number; utilizationPercent: number; overAllocated: boolean; canManage?: boolean };
 type Project = { id: number; name: string };
 type Employee = { id: number; fullName: string };
 type Task = { id: number; projectId: number; title: string; status: string; assigneeIds: number[] };
@@ -16,6 +16,7 @@ export default function ResourcePlanningPage({ apiBase }: { apiBase?: string }) 
   const [resources, setResources] = useState<Resource[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
   const [employees, setEmployees] = useState<Employee[]>([]);
+  const [manageableEmployees, setManageableEmployees] = useState<Employee[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [allocations, setAllocations] = useState<Allocation[]>([]);
   const [availability, setAvailability] = useState<Availability[]>([]);
@@ -60,6 +61,7 @@ export default function ResourcePlanningPage({ apiBase }: { apiBase?: string }) 
       setAllocations(allocationResult.data);
       setProjects(filterResult.data.projects);
       setEmployees(resourceResult.data.map((item: Resource) => ({ id: item.employeeId, fullName: item.fullName })));
+      setManageableEmployees(resourceResult.data.filter((item: Resource) => item.canManage !== false).map((item: Resource) => ({ id: item.employeeId, fullName: item.fullName })));
       setAvailability(availabilityResult.data);
       setCanManage(['company_admin', 'project_manager', 'team_leader'].includes(portal.data.role));
       setRole(portal.data.role);
@@ -199,7 +201,7 @@ export default function ResourcePlanningPage({ apiBase }: { apiBase?: string }) 
       <div className="panel-heading"><div><h2>Project resource allocation</h2><p>Schedule weekly capacity against a project or task. Over-allocation is highlighted, not silently blocked.</p></div></div>
       <form className="resource-form" onSubmit={(event) => void createAllocation(event)}>
         <label>Project<select required value={allocation.projectId} onChange={(event) => setAllocation({ ...allocation, projectId: event.target.value, taskId: '' })}><option value="">Choose project</option>{projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}</select></label>
-        <label>Employee<select required value={allocation.employeeId} onChange={(event) => setAllocation({ ...allocation, employeeId: event.target.value })}><option value="">Choose employee</option>{employees.map((employee) => <option key={employee.id} value={employee.id}>{employee.fullName}</option>)}</select></label>
+        <label>Employee<select required value={allocation.employeeId} onChange={(event) => setAllocation({ ...allocation, employeeId: event.target.value })}><option value="">Choose employee</option>{manageableEmployees.map((employee) => <option key={employee.id} value={employee.id}>{employee.fullName}</option>)}</select></label>
         <label>Task (optional)<select value={allocation.taskId} onChange={(event) => setAllocation({ ...allocation, taskId: event.target.value })}><option value="">Project allocation</option>{activeTasks.filter((task) => String(task.projectId) === allocation.projectId).map((task) => <option key={task.id} value={task.id}>{task.title}</option>)}</select></label>
         <label>Start<input required type="date" value={allocation.startDate} onChange={(event) => setAllocation({ ...allocation, startDate: event.target.value })} /></label>
         <label>End<input required type="date" value={allocation.endDate} onChange={(event) => setAllocation({ ...allocation, endDate: event.target.value })} /></label>
@@ -214,7 +216,7 @@ export default function ResourcePlanningPage({ apiBase }: { apiBase?: string }) 
       <div className="panel-heading"><div><h2>Task allocation</h2><p>Assign an existing project task to team members.</p></div></div>
       <form className="resource-form" onSubmit={(event) => void allocateTask(event)}>
         <label>Task<select required value={taskId} onChange={(event) => { const value = event.target.value; setTaskId(value); setTaskEmployeeIds(tasks.find((task) => String(task.id) === value)?.assigneeIds ?? []); }}><option value="">Choose task</option>{activeTasks.map((task) => <option key={task.id} value={task.id}>{task.title}</option>)}</select></label>
-        <label>Assigned employees<select multiple value={taskEmployeeIds.map(String)} onChange={(event) => setTaskEmployeeIds(Array.from(event.target.selectedOptions, (option) => Number(option.value)))}>{employees.map((employee) => <option key={employee.id} value={employee.id}>{employee.fullName}</option>)}</select><small>Use Ctrl/Cmd to select multiple.</small></label>
+        <label>Assigned employees<select multiple value={taskEmployeeIds.map(String)} onChange={(event) => setTaskEmployeeIds(Array.from(event.target.selectedOptions, (option) => Number(option.value)))}>{manageableEmployees.map((employee) => <option key={employee.id} value={employee.id}>{employee.fullName}</option>)}</select><small>Use Ctrl/Cmd to select multiple.</small></label>
         <button className="primary-button" disabled={!taskSelected}>Save task allocation</button>
       </form>
     </article>}

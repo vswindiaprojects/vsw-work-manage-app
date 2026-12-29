@@ -83,7 +83,7 @@ router.get('/me', async (req, res, next) => {
     if (!employeeRows[0]) return res.status(404).json({ error: 'Employee profile not found.' });
     const settings = await getSettings(company); const today = localClock(new Date(), settings.timezone).date;
     const [rows] = await pool.execute<RowDataPacket[]>('SELECT id, work_date AS workDate, check_in AS checkIn, check_out AS checkOut, worked_minutes AS workedMinutes, late_minutes AS lateMinutes, early_departure_minutes AS earlyDepartureMinutes, overtime_minutes AS overtimeMinutes, status FROM attendance WHERE employee_id=? AND company_id=? AND work_date=? LIMIT 1', [employeeRows[0].id, company, today]);
-    return res.json({ data: { date: today, settings: { scheduledStart: settings.scheduled_start, scheduledEnd: settings.scheduled_end, graceMinutes: settings.grace_minutes }, attendance: rows[0] ?? null } });
+    return res.json({ data: { date: today, settings: { timezone: settings.timezone, scheduledStart: settings.scheduled_start.slice(0, 5), scheduledEnd: settings.scheduled_end.slice(0, 5), graceMinutes: Number(settings.grace_minutes) }, attendance: rows[0] ?? null } });
   } catch (error) { return next(error); }
 });
 
@@ -135,10 +135,15 @@ router.get('/settings', async (req, res, next) => {
 
 router.patch('/settings', async (req, res, next) => {
   const company = requireRole(req, res, 'company_admin'); if (!company) return;
-  const parsed = z.object({ timezone: z.string().min(1).max(64), scheduledStart: z.string().regex(/^\d{2}:\d{2}$/), scheduledEnd: z.string().regex(/^\d{2}:\d{2}$/), breakMinutes: z.number().int().min(0).max(300), graceMinutes: z.number().int().min(0).max(120), overtimeEnabled: z.boolean() }).safeParse(req.body);
+  const parsed = z.object({ timezone: z.string().trim().min(1).max(64), scheduledStart: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/), scheduledEnd: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/), breakMinutes: z.number().int().min(0).max(300), graceMinutes: z.number().int().min(0).max(120), overtimeEnabled: z.boolean() }).safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Check the attendance schedule settings.' });
+  if (parsed.data.scheduledStart === parsed.data.scheduledEnd) return res.status(400).json({ error: 'Scheduled end time must be different from the start time.' });
   try {
     new Intl.DateTimeFormat('en', { timeZone: parsed.data.timezone });
+  } catch {
+    return res.status(400).json({ error: 'Choose a valid IANA timezone.' });
+  }
+  try {
     await pool.execute('INSERT INTO attendance_settings (company_id, timezone, scheduled_start, scheduled_end, break_minutes, grace_minutes, overtime_enabled) VALUES (?, ?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE timezone=VALUES(timezone), scheduled_start=VALUES(scheduled_start), scheduled_end=VALUES(scheduled_end), break_minutes=VALUES(break_minutes), grace_minutes=VALUES(grace_minutes), overtime_enabled=VALUES(overtime_enabled)', [company, parsed.data.timezone, `${parsed.data.scheduledStart}:00`, `${parsed.data.scheduledEnd}:00`, parsed.data.breakMinutes, parsed.data.graceMinutes, parsed.data.overtimeEnabled]);
     return res.json({ data: parsed.data });
   } catch (error) { return next(error); }

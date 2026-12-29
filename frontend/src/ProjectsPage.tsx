@@ -5,7 +5,10 @@ type Project = { id: number; code: string; name: string; description?: string | 
 type ClientOption = { id: number; name: string };
 const statusLabel: Record<Project['status'], string> = { planning: 'Planning', active: 'Active', on_hold: 'On hold', completed: 'Completed', cancelled: 'Cancelled' };
 
-export default function ProjectsPage({ apiBase, signedIn, onSignIn }: { apiBase?: string; signedIn: boolean; onSignIn: () => void }) {
+export default function ProjectsPage({ apiBase, signedIn, role = '', onSignIn }: { apiBase?: string; signedIn: boolean; role?: string; onSignIn: () => void }) {
+  const canManage = ['company_admin', 'project_manager'].includes(role);
+  const canPlan = canManage;
+  const canCancel = role === 'company_admin';
   const [projects, setProjects] = useState<Project[]>([]);
   const [clients, setClients] = useState<ClientOption[]>([]);
   const [search, setSearch] = useState('');
@@ -22,10 +25,19 @@ export default function ProjectsPage({ apiBase, signedIn, onSignIn }: { apiBase?
     setLoading(true); setError('');
     const headers = { Authorization: `Bearer ${localStorage.getItem('worksphere_access_token') ?? ''}` };
     try {
-      const [projectsResponse, clientsResponse] = await Promise.all([fetch(`${apiBase}/api/projects`, { headers }), fetch(`${apiBase}/api/clients`, { headers })]);
-      const [projectResult, clientResult] = await Promise.all([projectsResponse.json(), clientsResponse.json()]);
+      const [projectsResponse, clientsResponse] = await Promise.all([
+        fetch(`${apiBase}/api/projects`, { headers }),
+        fetch(`${apiBase}/api/clients`, { headers }).catch(() => null),
+      ]);
+      const projectResult = await projectsResponse.json();
       if (!projectsResponse.ok) throw new Error(projectResult.error ?? 'Could not load projects.');
-      setProjects(projectResult.data); if (clientsResponse.ok) setClients(clientResult.data.map((client: ClientOption) => ({ id: client.id, name: client.name })));
+      setProjects(Array.isArray(projectResult.data) ? projectResult.data : []);
+      if (clientsResponse?.ok) {
+        try {
+          const clientResult = await clientsResponse.json();
+          setClients(Array.isArray(clientResult.data) ? clientResult.data.map((client: ClientOption) => ({ id: client.id, name: client.name })) : []);
+        } catch { setClients([]); }
+      } else setClients([]);
     } catch (caught) { setError(caught instanceof Error ? caught.message : 'Could not load projects.'); }
     finally { setLoading(false); }
   }
@@ -46,12 +58,12 @@ export default function ProjectsPage({ apiBase, signedIn, onSignIn }: { apiBase?
   return <section className="projects-page">
     <div className="project-summary"><article><span className="client-summary-icon lavender"><FolderKanban size={17} /></span><span><small>Total projects</small><strong>{projects.length}</strong></span></article><article><span className="client-summary-icon mint"><span className="footer-dot" /></span><span><small>Active</small><strong>{projects.filter((project) => project.status === 'active').length}</strong></span></article><article><span className="client-summary-icon peach-tint"><CalendarDays size={17} /></span><span><small>Due this month</small><strong>{projects.filter((project) => project.deadline?.slice(0, 7) === new Date().toISOString().slice(0, 7)).length}</strong></span></article></div>
     {!signedIn && <div className="connect-banner"><span>Sign in to load and manage live company projects.</span><button onClick={onSignIn}>Sign in</button></div>}
-    <article className="panel projects-panel"><div className="client-toolbar"><div><h2>All projects</h2><p>Plan work, set a deadline and keep client work moving.</p></div><button className="primary-button" onClick={() => { setError(''); setCreating(true); }}><Plus size={16} /> New project</button></div><div className="client-filters"><label className="client-search"><Search size={15} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search projects or clients" /></label><select className="select-button" value={filter} onChange={(event) => setFilter(event.target.value)}><option value="all">All statuses</option><option value="active">Active</option><option value="planning">Planning</option><option value="on_hold">On hold</option><option value="completed">Completed</option><option value="cancelled">Cancelled</option></select><span className="client-count">{visible.length} projects</span></div>
+    <article className="panel projects-panel"><div className="client-toolbar"><div><h2>All projects</h2><p>{canManage ? 'Plan work, set a deadline and keep client work moving.' : 'Projects available in your workspace scope.'}</p></div>{canManage && <button className="primary-button" onClick={() => { setError(''); setCreating(true); }}><Plus size={16} /> New project</button>}</div><div className="client-filters"><label className="client-search"><Search size={15} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search projects or clients" /></label><select className="select-button" value={filter} onChange={(event) => setFilter(event.target.value)}><option value="all">All statuses</option><option value="active">Active</option><option value="planning">Planning</option><option value="on_hold">On hold</option><option value="completed">Completed</option><option value="cancelled">Cancelled</option></select><span className="client-count">{visible.length} projects</span></div>
       {error && <div className="client-error">{error}<button onClick={() => setError('')} aria-label="Dismiss"><X size={14} /></button></div>}{notice && <div className="client-notice">{notice}<button onClick={() => setNotice('')} aria-label="Dismiss"><X size={14} /></button></div>}
-      <div className="projects-list">{visible.map((project, index) => <article className="project-row" key={project.id}><div className={`project-avatar project-avatar-${index % 3}`}><FolderKanban size={17} /></div><div className="project-main"><div className="project-title-line"><strong>{project.name}</strong><span className={`client-status project-status-${project.status.replace('_', '-')}`}>{statusLabel[project.status]}</span></div><div className="project-meta"><span>{project.code}</span><span className="meta-separator">·</span><span>{project.clientName ?? 'No client'}</span></div><div className="project-progress"><div className="progress-track"><i style={{ width: `${project.progress}%` }} /></div><span>{project.progress}%</span></div></div><div className="project-due"><small>DEADLINE</small><span>{project.deadline ?? 'Not set'}</span></div><div className="project-tasks"><strong>{project.taskCount}</strong><small>tasks</small></div><div className="client-actions"><button onClick={() => setPlanning(project)}>Plan</button><button onClick={() => { setError(''); setEditing(project); }}>Edit</button>{project.status !== 'cancelled' && project.status !== 'completed' && <button onClick={() => void cancel(project)} aria-label={`Cancel ${project.name}`}><MoreHorizontal size={17} /></button>}</div></article>)}{loading && <div className="client-loading">Loading company projects…</div>}{!loading && visible.length === 0 && <div className="empty-state"><Search size={18} /><strong>No projects match</strong><span>Clear search or create a project.</span></div>}</div>
+      <div className="projects-list">{visible.map((project, index) => <article className="project-row" key={project.id}><div className={`project-avatar project-avatar-${index % 3}`}><FolderKanban size={17} /></div><div className="project-main"><div className="project-title-line"><strong>{project.name}</strong><span className={`client-status project-status-${project.status.replace('_', '-')}`}>{statusLabel[project.status]}</span></div><div className="project-meta"><span>{project.code}</span><span className="meta-separator">·</span><span>{project.clientName ?? 'No client'}</span></div><div className="project-progress"><div className="progress-track"><i style={{ width: `${project.progress}%` }} /></div><span>{project.progress}%</span></div></div><div className="project-due"><small>DEADLINE</small><span>{project.deadline ?? 'Not set'}</span></div><div className="project-tasks"><strong>{project.taskCount}</strong><small>tasks</small></div><div className="client-actions">{canPlan && <button onClick={() => setPlanning(project)}>Plan</button>}{canManage && <button onClick={() => { setError(''); setEditing(project); }}>Edit</button>}{canCancel && project.status !== 'cancelled' && project.status !== 'completed' && <button onClick={() => void cancel(project)} aria-label={`Cancel ${project.name}`}><MoreHorizontal size={17} /></button>}</div></article>)}{loading && <div className="client-loading">Loading company projects…</div>}{!loading && visible.length === 0 && <div className="empty-state"><Search size={18} /><strong>No projects match</strong><span>{canManage ? 'Clear search or create a project.' : 'Clear search or adjust the status filter.'}</span></div>}</div>
     </article>
-    {(creating || editing) && <ProjectDialog apiBase={apiBase} clients={clients} project={editing} onClose={() => { setCreating(false); setEditing(null); }} onSaved={saved} />}
-    {planning&&<ProjectPlanningDialog apiBase={apiBase} project={planning} onClose={()=>setPlanning(null)}/>}
+    {canManage && (creating || editing) && <ProjectDialog apiBase={apiBase} clients={clients} project={editing} onClose={() => { setCreating(false); setEditing(null); }} onSaved={saved} />}
+    {canPlan && planning && <ProjectPlanningDialog apiBase={apiBase} project={planning} onClose={()=>setPlanning(null)}/>}
   </section>;
 }
 
