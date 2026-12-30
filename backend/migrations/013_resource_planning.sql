@@ -1,10 +1,14 @@
 ALTER TABLE resources
-  ADD COLUMN employee_id BIGINT UNSIGNED NULL AFTER company_id,
+  ADD COLUMN employee_id BIGINT UNSIGNED NULL AFTER company_id;
+
+ALTER TABLE resources
   ADD UNIQUE KEY uq_resources_employee (employee_id),
   ADD CONSTRAINT fk_resources_employee FOREIGN KEY (employee_id) REFERENCES employees(id) ON DELETE CASCADE;
 
 ALTER TABLE resource_allocations
-  ADD COLUMN task_id BIGINT UNSIGNED NULL AFTER project_id,
+  ADD COLUMN task_id BIGINT UNSIGNED NULL AFTER project_id;
+
+ALTER TABLE resource_allocations
   ADD KEY ix_resource_allocations_task (task_id),
   ADD CONSTRAINT fk_resource_allocations_task FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE SET NULL;
 
