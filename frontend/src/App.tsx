@@ -72,8 +72,10 @@ const emptySummary: Summary = {
 
 const formatDate = new Intl.DateTimeFormat('en', { weekday: 'long', month: 'long', day: 'numeric' });
 
-function App() {
-  const [active, setActive] = useState('Overview');
+function App({ portal }: { portal?: 'admin' | 'super-admin' }) {
+  const requiredRole = portal === 'admin' ? 'company_admin' : portal === 'super-admin' ? 'super_admin' : null;
+  const portalLabel = portal === 'admin' ? 'Company Admin Portal' : portal === 'super-admin' ? 'Super Admin Portal' : null;
+  const [active, setActive] = useState(portal === 'super-admin' ? 'Global dashboard' : 'Overview');
   const [summary, setSummary] = useState<Summary>(emptySummary);
   const [portalData, setPortalData] = useState<any>(null);
   const [connected, setConnected] = useState(false);
@@ -229,6 +231,17 @@ function App() {
     `${task.title} ${task.project} ${task.assignee}`.toLowerCase().includes(search.toLowerCase())), [search, summary.tasks]);
   const role = user?.role ?? '';
 
+  function completeAuthentication(data: Summary, nextUser: AppUser) {
+    setSummary(data); setSummaryLoaded(nextUser.role === 'company_admin'); setUser(nextUser); setConnected(true); setPortalData(null);
+    setActive(({ super_admin: 'Global dashboard', project_manager: 'Project dashboard', team_leader: 'Team dashboard', employee: 'My dashboard', client: 'Client dashboard', company_admin: 'Overview' })[nextUser.role]);
+    setShowLogin(false); window.history.replaceState({}, '', location.pathname);
+    window.dispatchEvent(new CustomEvent('worksphere:session-updated', { detail: nextUser }));
+  }
+
+  if (requiredRole && user?.role !== requiredRole) {
+    return <LoginDialog apiBase={apiBase} initialMode={authMode} initialToken={authToken} onModeChange={setAuthMode} onClose={() => undefined} onAuthenticated={completeAuthentication} requiredRole={requiredRole} portalTitle={portalLabel ?? undefined} locked />;
+  }
+
   return (
     <div className="app-shell">
       <aside className={`sidebar ${mobileOpen ? 'sidebar-open' : ''}`}>
@@ -295,7 +308,7 @@ function App() {
           <section className="module-placeholder panel"><div className="module-icon"><Sparkles size={20} /></div><p className="eyebrow">WORKSPACE MODULE</p><h2>{active}</h2><p>Live portal data appears here when this module has records. This view uses the authenticated workspace data.</p><button className="primary-button" onClick={() => setActive(portalData?.title ?? 'Overview')}>Back to dashboard <ChevronRight size={15} /></button></section>}
         </div>
       </main>
-      {showLogin && <LoginDialog apiBase={apiBase} initialMode={authMode} initialToken={authToken} onModeChange={setAuthMode} onClose={() => setShowLogin(false)} onAuthenticated={(data, nextUser) => { setSummary(data); setSummaryLoaded(nextUser.role === 'company_admin'); setUser(nextUser); setConnected(true); setPortalData(null); setActive(({ super_admin: 'Global dashboard', project_manager: 'Project dashboard', team_leader: 'Team dashboard', employee: 'My dashboard', client: 'Client dashboard', company_admin: 'Overview' })[nextUser.role]); setShowLogin(false); window.history.replaceState({}, '', location.pathname); window.dispatchEvent(new CustomEvent('worksphere:session-updated', { detail: nextUser })); }} />}
+      {showLogin && <LoginDialog apiBase={apiBase} initialMode={authMode} initialToken={authToken} onModeChange={setAuthMode} onClose={() => setShowLogin(false)} onAuthenticated={completeAuthentication} />}
     </div>
   );
 }
@@ -341,7 +354,7 @@ function StatCard({ icon, label, value, foot, tone }: { icon: React.ReactNode; l
   return <article className="stat-card"><div className={`stat-icon ${tone}`}>{icon}</div><div className="stat-label">{label}<button aria-label={`Information about ${label}`}><CircleAlert size={13} /></button></div><div className="stat-bottom"><strong>{value.toLocaleString()}</strong></div><small className="stat-foot">{foot}</small></article>;
 }
 
-function LoginDialog({ apiBase, initialMode, initialToken, onModeChange, onClose, onAuthenticated }: { apiBase?: string; initialMode: AuthMode; initialToken: string; onModeChange: (mode: AuthMode) => void; onClose: () => void; onAuthenticated: (data: Summary, user: AppUser) => void }) {
+function LoginDialog({ apiBase, initialMode, initialToken, onModeChange, onClose, onAuthenticated, requiredRole, portalTitle, locked }: { apiBase?: string; initialMode: AuthMode; initialToken: string; onModeChange: (mode: AuthMode) => void; onClose: () => void; onAuthenticated: (data: Summary, user: AppUser) => void; requiredRole?: string; portalTitle?: string; locked?: boolean }) {
   const [mode, setMode] = useState<AuthMode>(initialMode);
   const [activationToken, setActivationToken] = useState(initialToken);
   const [fullName, setFullName] = useState('');
@@ -378,6 +391,9 @@ function LoginDialog({ apiBase, initialMode, initialToken, onModeChange, onClose
       const response = await fetch(`${apiBase}/api/auth/login`, { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, password }) });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error ?? 'Sign in failed.');
+      if (requiredRole && result.data.user.role !== requiredRole) {
+        throw new Error(requiredRole === 'super_admin' ? 'This page is only for Super Admin accounts. Please sign in with a Super Admin account.' : 'This page is only for Company Admin accounts. Please sign in with a Company Admin account.');
+      }
       localStorage.setItem('worksphere_access_token', result.data.accessToken);
       localStorage.setItem('worksphere_user', JSON.stringify(result.data.user));
       if (result.data.user.role === 'employee') {
@@ -402,14 +418,16 @@ function LoginDialog({ apiBase, initialMode, initialToken, onModeChange, onClose
   }
 
   const title: Record<AuthMode, string> = { login: 'Sign in to WorkSphere', register: 'Create your workspace', forgot: 'Reset your password', activate: 'Activate your account', reset: 'Choose a new password' };
-  return <div className="dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}><form className="login-dialog" onSubmit={submit}><div className="dialog-top"><div className="brand-mark"><Command size={17} /></div><button type="button" className="icon-button" onClick={onClose} aria-label="Close"><X size={18} /></button></div><h2>{title[mode]}</h2><p>{mode === 'login' ? 'Sign in with an active WorkSphere account.' : mode === 'register' ? 'Create a company workspace. We will email an activation link.' : mode === 'forgot' ? 'If the email is registered, we will send a reset link.' : mode === 'activate' ? 'Confirm your email to activate this account.' : 'Use at least 12 characters for your new password.'}</p>
+  const heading = portalTitle && mode === 'login' ? portalTitle : title[mode];
+  const subtitle = portalTitle && mode === 'login' ? (requiredRole === 'super_admin' ? 'Sign in with your Super Admin account to open the Global dashboard.' : 'Sign in with your Company Admin account to open the Workspace dashboard.') : mode === 'login' ? 'Sign in with an active WorkSphere account.' : mode === 'register' ? 'Create a company workspace. We will email an activation link.' : mode === 'forgot' ? 'If the email is registered, we will send a reset link.' : mode === 'activate' ? 'Confirm your email to activate this account.' : 'Use at least 12 characters for your new password.';
+  return <div className="dialog-backdrop" onMouseDown={(event) => { if (!locked && event.target === event.currentTarget) onClose(); }}><form className="login-dialog" onSubmit={submit}><div className="dialog-top"><div className="brand-mark"><Command size={17} /></div>{!locked && <button type="button" className="icon-button" onClick={onClose} aria-label="Close"><X size={18} /></button>}</div><h2>{heading}</h2><p>{subtitle}</p>
     {mode === 'register' && <><label>Your name<input required minLength={2} maxLength={160} autoComplete="name" value={fullName} onChange={(event) => setFullName(event.target.value)} /></label><label>Company name<input required minLength={2} maxLength={160} value={companyName} onChange={(event) => setCompanyName(event.target.value)} /></label></>}
-    {(mode === 'login' || mode === 'register' || mode === 'forgot') && <label>Email<input type="email" required autoComplete="username" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="you@company.com" /></label>}
+    {(mode === 'login' || mode === 'register' || mode === 'forgot') && <label>Email<input type="email" required autoComplete="username" value={email} onChange={(event) => setEmail(event.target.value)} placeholder={requiredRole === 'super_admin' ? 'superadmin@yourcompany.com' : 'admin@yourcompany.com'} /></label>}
     {(mode === 'login' || mode === 'register' || mode === 'reset') && <label>{mode === 'reset' ? 'New password' : 'Password'}<input type="password" required minLength={mode === 'login' ? 1 : 12} maxLength={200} autoComplete={mode === 'login' ? 'current-password' : 'new-password'} value={password} onChange={(event) => setPassword(event.target.value)} /></label>}
     {mode === 'activate' && <label>Activation token<input required value={activationToken} onChange={(event) => setActivationToken(event.target.value)} /></label>}
     {error && <div className="login-error">{error}</div>}{notice && <div className="login-notice">{notice}</div>}
     <button className="primary-button login-submit" disabled={busy}>{busy ? 'Please wait…' : mode === 'login' ? 'Sign in' : mode === 'register' ? 'Create account' : mode === 'forgot' ? 'Send reset link' : mode === 'activate' ? 'Activate account' : 'Update password'}</button>
-    {mode === 'login' && <div className="auth-links"><button type="button" onClick={() => changeMode('forgot')}>Forgot password?</button><button type="button" onClick={() => changeMode('register')}>Create workspace</button></div>}
+    {mode === 'login' && <div className="auth-links"><button type="button" onClick={() => changeMode('forgot')}>Forgot password?</button>{!portalTitle && <button type="button" onClick={() => changeMode('register')}>Create workspace</button>}</div>}
     {(mode === 'register' || mode === 'forgot' || mode === 'activate' || mode === 'reset') && <button type="button" className="auth-back" onClick={() => changeMode('login')}>Back to sign in</button>}
   </form></div>;
 }
