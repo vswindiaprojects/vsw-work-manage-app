@@ -10,8 +10,9 @@ const W = 740, H = 168;
 
 const easeInOutCubic = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
 const easeOutCubic = (t: number) => 1 - Math.pow(1 - t, 3);
+const bounceEase = (t: number) => (t < 1 ? 1 - Math.pow(2, -7 * t) * Math.cos(t * 16) : 1);
 
-function sampleCurve(xs: number[], ys: number[]): [number, number][] {
+function sampleCurve(xs: number[], ys: number[], steps = 24): [number, number][] {
   const n = xs.length;
   if (!n) return [];
   if (n === 1) return [[xs[0], ys[0]]];
@@ -30,8 +31,8 @@ function sampleCurve(xs: number[], ys: number[]): [number, number][] {
   for (let i = 0; i < n - 1; i++) {
     const h = dx[i];
     const lo = Math.min(ys[i], ys[i + 1], BASE), hi = Math.max(ys[i], ys[i + 1]);
-    for (let k = 1; k <= 24; k++) {
-      const s = k / 24, s2 = s * s, s3 = s2 * s;
+    for (let k = 1; k <= steps; k++) {
+      const s = k / steps, s2 = s * s, s3 = s2 * s;
       const x = xs[i] + h * s;
       const y = (2 * s3 - 3 * s2 + 1) * ys[i] + (s3 - 2 * s2 + s) * h * m[i] + (-2 * s3 + 3 * s2) * ys[i + 1] + (s3 - s2) * h * m[i + 1];
       out.push([x, Math.min(BASE, Math.max(lo - 0.5, Math.min(hi + 0.5, y)))]);
@@ -62,10 +63,25 @@ function partialPath(pts: [number, number][], endX: number): string {
 
 const fullPath = (pts: [number, number][]) => (pts.length ? 'M' + pts.map(([x, y]) => `${x.toFixed(1)} ${y.toFixed(1)}`).join(' L') : '');
 
+function headPoint(pts: [number, number][], endX: number): [number, number] | null {
+  if (!pts.length || endX < pts[0][0] - 0.01) return null;
+  let prev = pts[0];
+  for (const p of pts) {
+    if (p[0] >= endX) {
+      const [x0, y0] = prev, [x1, y1] = p;
+      if (x1 <= x0) return p;
+      const f = Math.max(0, Math.min(1, (endX - x0) / (x1 - x0)));
+      return [endX, y0 + (y1 - y0) * f];
+    }
+    prev = p;
+  }
+  return pts[pts.length - 1];
+}
+
 export default function ActivityChart({ data, connected = false, cumulative = false }: { data: Point[]; connected?: boolean; cumulative?: boolean }) {
   const [mode, setMode] = useState<Mode>('line');
   const [runId, setRunId] = useState(0);
-  const [t, setT] = useState(1);
+  const [t, setT] = useState(0);
 
   useEffect(() => {
     if (!connected || !data.length || typeof window === 'undefined') return;
@@ -73,41 +89,81 @@ export default function ActivityChart({ data, connected = false, cumulative = fa
       setT(1);
       return;
     }
-    const duration = mode === 'line' ? 3600 : 2600;
+    const n = data.length;
+    const duration = mode === 'line' ? (n <= 16 ? 4500 : 4200) : 3000;
     let finished = false;
-    const finish = () => {
-      finished = true;
-      setT(1);
+    let running = false;
+    let elapsed = 0;
+    let segmentStart = 0;
+    let lastTick = 0;
+    let raf = 0, guard = 0, fallback = 0, interval = 0;
+
+    const clearTimers = () => {
+      if (raf) cancelAnimationFrame(raf);
+      if (guard) clearTimeout(guard);
+      if (fallback) clearTimeout(fallback);
+      if (interval) clearInterval(interval);
+      raf = guard = fallback = interval = 0;
     };
     const onVisibility = () => {
-      if (document.hidden) finish();
-    };
-    document.addEventListener('visibilitychange', onVisibility);
-
-    // If tab is hidden or user has already interacted, do not leave a blank frame.
-    if (document.hidden) {
-      setT(1);
-      return () => document.removeEventListener('visibilitychange', onVisibility);
-    }
-
-    setT(0);
-    const start = Date.now();
-    const timer = window.setInterval(() => {
-      if (finished) return;
-      const p = Math.min(1, (Date.now() - start) / duration);
-      if (p >= 1) {
-        window.clearInterval(timer);
-        finish();
+      if (document.hidden) {
+        if (running) {
+          elapsed += Date.now() - segmentStart;
+          running = false;
+          clearTimers();
+        }
       } else {
-        setT(p);
+        start();
       }
-    }, 30);
-    const guard = window.setTimeout(finish, duration + 150);
+    };
+    const cleanup = () => {
+      clearTimers();
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+    const finish = () => {
+      if (finished) return;
+      finished = true;
+      running = false;
+      cleanup();
+      setT(1);
+    };
+    const update = () => {
+      lastTick = Date.now();
+      const p = Math.min(1, (elapsed + lastTick - segmentStart) / duration);
+      if (p >= 1) finish();
+      else setT(p);
+    };
+    const start = () => {
+      if (running || finished || document.hidden) return;
+      running = true;
+      segmentStart = Date.now();
+      lastTick = segmentStart;
+      setT(Math.min(1, elapsed / duration));
+      const loop = () => {
+        update();
+        if (!finished) raf = requestAnimationFrame(loop);
+      };
+      raf = requestAnimationFrame(loop);
+      guard = window.setTimeout(finish, Math.max(50, duration - elapsed) + 500);
+      fallback = window.setTimeout(() => {
+        if (finished || interval) return;
+        if (Date.now() - lastTick > 220) {
+          interval = window.setInterval(() => {
+            update();
+            if (finished && interval) { clearInterval(interval); interval = 0; }
+          }, 30);
+        }
+      }, 260);
+    };
+
+    document.addEventListener('visibilitychange', onVisibility);
+    setT(0);
+    if (!document.hidden) start();
 
     return () => {
       finished = true;
-      window.clearInterval(timer);
-      window.clearTimeout(guard);
+      running = false;
+      clearTimers();
       document.removeEventListener('visibilitychange', onVisibility);
     };
   }, [mode, runId, data, connected]);
@@ -122,7 +178,8 @@ export default function ActivityChart({ data, connected = false, cumulative = fa
     const xs = data.map((_, i) => X(i));
     const py = data.map((d) => Y(d.projects));
     const ty = data.map((d) => Y(d.tasks));
-    const SP = sampleCurve(xs, py), ST = sampleCurve(xs, ty);
+    const steps = n > 40 ? 12 : 24;
+    const SP = sampleCurve(xs, py, steps), ST = sampleCurve(xs, ty, steps);
     const totalP = cumulative ? (data[n - 1]?.projects ?? 0) : data.reduce((s, d) => s + d.projects, 0);
     const totalT = cumulative ? (data[n - 1]?.tasks ?? 0) : data.reduce((s, d) => s + d.tasks, 0);
     return { n, step, topVal, X, Y, SP, ST, totalP, totalT };
@@ -144,7 +201,7 @@ export default function ActivityChart({ data, connected = false, cumulative = fa
       ? (t < 0.55 ? novFrac * (t / 0.55) : novFrac + (1 - novFrac) * easeInOutCubic((t - 0.55) / 0.45))
       : easeInOutCubic(t);
   const endX = X(0) + (X(n - 1) - X(0)) * xFrac;
-  const bounceE = t < 1 ? 1 - Math.pow(2, -7 * t) * Math.cos(t * 16) : 1;
+  const bounceE = bounceEase(t);
 
   let projD = '', taskD = '', areaD = '';
   if (mode === 'line') {
@@ -163,6 +220,9 @@ export default function ActivityChart({ data, connected = false, cumulative = fa
   const countE = mode === 'bars' ? easeOutCubic(t) : easeInOutCubic(t);
   const labelCount = Math.min(n, n <= 16 ? n : 8);
   const labelSet = new Set(Array.from({ length: labelCount }, (_, k) => Math.round((k * (n - 1)) / Math.max(1, labelCount - 1))));
+  const headP = mode === 'line' && t < 1 ? headPoint(SP, endX) : null;
+  const headT = mode === 'line' && t < 1 ? headPoint(ST, endX) : null;
+  const barStagger = n > 16 ? 0.4 / Math.max(1, n - 1) : 0.05;
   const btnStyle = (active: boolean): CSSProperties => ({
     font: 'inherit', fontSize: 12, background: '#fff', color: active ? '#5b50e8' : '#1c2033',
     border: `1px solid ${active ? '#5b50e8' : '#e8eaf2'}`, borderRadius: 8, padding: '5px 11px', cursor: 'pointer',
@@ -191,6 +251,16 @@ export default function ActivityChart({ data, connected = false, cumulative = fa
             <stop offset="0%" stopColor="#3b82f6" stopOpacity={0.16} />
             <stop offset="100%" stopColor="#3b82f6" stopOpacity={0.02} />
           </linearGradient>
+          <radialGradient id="paHeadGlow" cx="50%" cy="50%" r="50%">
+            <stop offset="0%" stopColor="#ffffff" stopOpacity={0.9} />
+            <stop offset="45%" stopColor="#5b50e8" stopOpacity={0.35} />
+            <stop offset="100%" stopColor="#5b50e8" stopOpacity={0} />
+          </radialGradient>
+          <radialGradient id="paHeadGlowBlue" cx="50%" cy="50%" r="50%">
+            <stop offset="0%" stopColor="#ffffff" stopOpacity={0.9} />
+            <stop offset="45%" stopColor="#3b82f6" stopOpacity={0.35} />
+            <stop offset="100%" stopColor="#3b82f6" stopOpacity={0} />
+          </radialGradient>
         </defs>
         {Array.from({ length: 5 }, (_, k) => {
           const v = (step * k);
@@ -204,10 +274,12 @@ export default function ActivityChart({ data, connected = false, cumulative = fa
         {mode === 'bars' ? (
           <g>
             {data.map((d, i) => {
-              const k = Math.max(0, Math.min(1, (t - i * (n > 16 ? 0.02 : 0.045)) / 0.45));
+              const k = Math.max(0, Math.min(1, (t - i * barStagger) / 0.45));
               const grow = easeOutCubic(k);
-              const hp = d.projects > 0 ? Math.max(3, (d.projects / topVal) * (BASE - TOP) * grow) : 0;
-              const ht = d.tasks > 0 ? Math.max(3, (d.tasks / topVal) * (BASE - TOP) * grow) : 0;
+              const baseP = (d.projects / topVal) * (BASE - TOP);
+              const baseT = (d.tasks / topVal) * (BASE - TOP);
+              const hp = grow > 0.002 && baseP > 0 ? Math.max(2, baseP * grow) : 0;
+              const ht = grow > 0.002 && baseT > 0 ? Math.max(2, baseT * grow) : 0;
               const slot = n > 1 ? (X(n - 1) - X(0)) / (n - 1) : 30;
               const bw = Math.max(3, Math.min(13, slot * 0.34));
               return (
@@ -223,15 +295,23 @@ export default function ActivityChart({ data, connected = false, cumulative = fa
             <path d={areaD} fill="url(#paTasksFill)" />
             <path d={projD} fill="none" stroke="#5b50e8" strokeWidth={3} strokeLinecap="round" strokeLinejoin="round" />
             <path d={taskD} fill="none" stroke="#3b82f6" strokeWidth={3} strokeLinecap="round" strokeLinejoin="round" />
+            {mode === 'line' && t < 1 && headP && headT && (
+              <g pointerEvents="none">
+                <circle cx={headT[0]} cy={headT[1]} r={11} fill="url(#paHeadGlowBlue)" />
+                <circle cx={headP[0]} cy={headP[1]} r={11} fill="url(#paHeadGlow)" />
+                <circle cx={headT[0]} cy={headT[1]} r={4.2} fill="#3b82f6" stroke="#fff" strokeWidth={1.5} />
+                <circle cx={headP[0]} cy={headP[1]} r={4.2} fill="#5b50e8" stroke="#fff" strokeWidth={1.5} />
+              </g>
+            )}
             {data.map((d, i) => {
               const visible = mode === 'bounce' ? bounceE > 0.05 : X(i) <= endX + 0.5;
               const sy = (y: number) => (mode === 'bounce' ? BASE - (BASE - y) * bounceE : y);
               return (
                 <g key={i}>
-                  <circle cx={X(i)} cy={sy(Y(d.projects))} r={visible ? 3.6 : 0} fill="#ffffff" stroke="#5b50e8" strokeWidth={2} style={{ transition: 'r .3s cubic-bezier(.3,2,.5,1)' }}>
+                  <circle cx={X(i)} cy={sy(Y(d.projects))} r={visible ? 3.6 : 0} fill="#ffffff" stroke="#5b50e8" strokeWidth={2} style={{ transition: 'r .35s cubic-bezier(.3,2,.5,1)' }}>
                     <title>{`${d.month} — Projects: ${d.projects}`}</title>
                   </circle>
-                  <circle cx={X(i)} cy={sy(Y(d.tasks))} r={visible ? 3.6 : 0} fill="#ffffff" stroke="#3b82f6" strokeWidth={2} style={{ transition: 'r .3s cubic-bezier(.3,2,.5,1)' }}>
+                  <circle cx={X(i)} cy={sy(Y(d.tasks))} r={visible ? 3.6 : 0} fill="#ffffff" stroke="#3b82f6" strokeWidth={2} style={{ transition: 'r .35s cubic-bezier(.3,2,.5,1)' }}>
                     <title>{`${d.month} — Tasks completed: ${d.tasks}`}</title>
                   </circle>
                 </g>
