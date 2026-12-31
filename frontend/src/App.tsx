@@ -89,10 +89,21 @@ function App({ portal }: { portal?: 'admin' | 'super-admin' }) {
   const requiredRole = portal === 'admin' ? 'company_admin' : portal === 'super-admin' ? 'super_admin' : null;
   const portalLabel = portal === 'admin' ? 'Company Admin Portal' : portal === 'super-admin' ? 'Super Admin Portal' : null;
   const [active, setActive] = useState(portal === 'super-admin' ? 'Global dashboard' : 'Overview');
-  const [summary, setSummary] = useState<Summary>(emptySummary);
+  const [summary, setSummary] = useState<Summary>(() => {
+    try {
+      const cached = JSON.parse(localStorage.getItem('worksphere_summary_cache') ?? 'null');
+      if (cached && Array.isArray(cached.projectCumulative) && Array.isArray(cached.projectTrend)) return { ...emptySummary, ...cached };
+    } catch { /* ignore cache */ }
+    return emptySummary;
+  });
   const [portalData, setPortalData] = useState<any>(null);
   const [connected, setConnected] = useState(false);
-  const [summaryLoaded, setSummaryLoaded] = useState(false);
+  const [summaryLoaded, setSummaryLoaded] = useState(() => {
+    try {
+      const cached = JSON.parse(localStorage.getItem('worksphere_summary_cache') ?? 'null');
+      return Boolean(cached && Array.isArray(cached.projectCumulative));
+    } catch { return false; }
+  });
   const [trendRange, setTrendRange] = useState<'year' | 'month' | 'projects'>('projects');
   const [user, setUser] = useState<AppUser | null>(() => { try { return JSON.parse(localStorage.getItem('worksphere_user') ?? 'null') as AppUser | null; } catch { return null; } });
   const [search, setSearch] = useState('');
@@ -126,7 +137,7 @@ function App({ portal }: { portal?: 'admin' | 'super-admin' }) {
       }
       const session = await refreshInFlight;
       if (!session) {
-        localStorage.removeItem('worksphere_access_token'); localStorage.removeItem('worksphere_user');
+        localStorage.removeItem('worksphere_access_token'); localStorage.removeItem('worksphere_user'); localStorage.removeItem('worksphere_summary_cache');
         window.dispatchEvent(new CustomEvent('worksphere:session-expired'));
         return firstResponse;
       }
@@ -155,24 +166,48 @@ function App({ portal }: { portal?: 'admin' | 'super-admin' }) {
         .catch(() => undefined);
       return;
     }
-    fetch(`${apiBase}/api/portals/me`, { headers: { Authorization: `Bearer ${token()}` } })
-      .then(async (response) => {
-        if (!response.ok) throw new Error('Portal session unavailable');
-        const body = await response.json(); setPortalData(body.data); setActive((current) => (Array.isArray(body.data.navigation) && body.data.navigation.includes(current)) ? current : body.data.title); setSummary(emptySummary); setSummaryLoaded(false);
-        if (user?.role === 'company_admin') {
-          let loaded = false;
-          for (let attempt = 0; attempt < 3 && !loaded; attempt++) {
-            try {
-              const dashboard = await fetch(`${apiBase}/api/dashboard/summary`, { headers: { Authorization: `Bearer ${token()}` } });
-              if (dashboard.ok) { const result = await dashboard.json(); setSummary(result.data); setSummaryLoaded(true); loaded = true; }
-            } catch { /* retry cold start */ }
-            if (!loaded && attempt < 2) await new Promise((resolve) => setTimeout(resolve, 1500));
-          }
-        } else setSummaryLoaded(true);
+    let cancelled = false;
+    const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+    async function loadJson(path: string, attempts: number) {
+      for (let attempt = 0; attempt < attempts; attempt++) {
+        try {
+          const response = await fetch(`${apiBase}${path}`, { headers: { Authorization: `Bearer ${token()}` } });
+          if (response.ok) return { ok: true as const, body: await response.json() };
+          if (response.status >= 400 && response.status < 500) return { ok: false as const, status: response.status };
+        } catch { /* cold start ? retry */ }
+        if (attempt < attempts - 1) await sleep(1500);
+      }
+      return { ok: false as const, status: 0 };
+    }
+    (async () => {
+      if (user?.role === 'company_admin') {
+        const dashboard = await loadJson('/api/dashboard/summary', 4);
+        if (cancelled) return;
+        if (dashboard.ok) {
+          setSummary(dashboard.body.data);
+          setSummaryLoaded(true);
+          setConnected(true);
+          try { localStorage.setItem('worksphere_summary_cache', JSON.stringify(dashboard.body.data)); } catch { /* storage full */ }
+        } else if (dashboard.status === 401) {
+          setConnected(false);
+        }
+      }
+      const portals = await loadJson('/api/portals/me', 3);
+      if (cancelled) return;
+      if (portals.ok) {
+        const body = portals.body;
+        setPortalData(body.data);
+        setActive((current) => (Array.isArray(body.data.navigation) && body.data.navigation.includes(current)) ? current : body.data.title);
+        if (user?.role !== 'company_admin') { setSummary(emptySummary); setSummaryLoaded(true); }
         setConnected(true);
-      })
-      .catch(() => { setSummary(emptySummary); setSummaryLoaded(false); setConnected(false); });
-  }, [apiBase, user?.role]);
+      } else if (portals.status === 401 || portals.status === 403) {
+        setConnected(false);
+      } else if (user?.role !== 'company_admin') {
+        setConnected(false);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [apiBase, user?.role, user?.id]);
 
   async function refreshNotifications() {
     if (!apiBase || !connected || !token()) return;
@@ -268,6 +303,7 @@ function App({ portal }: { portal?: 'admin' | 'super-admin' }) {
 
   function completeAuthentication(data: Summary, nextUser: AppUser) {
     setSummary(data); setSummaryLoaded(nextUser.role === 'company_admin'); setUser(nextUser); setConnected(true); setPortalData(null);
+    if (nextUser.role === 'company_admin') { try { localStorage.setItem('worksphere_summary_cache', JSON.stringify(data)); } catch { /* ignore */ } }
     setActive(({ super_admin: 'Global dashboard', project_manager: 'Project dashboard', team_leader: 'Team dashboard', employee: 'My dashboard', client: 'Client dashboard', company_admin: 'Overview' })[nextUser.role]);
     setShowLogin(false); window.history.replaceState({}, '', location.pathname);
     window.dispatchEvent(new CustomEvent('worksphere:session-updated', { detail: nextUser }));
@@ -283,7 +319,7 @@ function App({ portal }: { portal?: 'admin' | 'super-admin' }) {
         <div className="brand"><div className="brand-mark"><Command size={18} strokeWidth={2.6} /></div><span>worksphere</span><button className="icon-button mobile-close" onClick={() => setMobileOpen(false)} aria-label="Close menu"><X size={18} /></button></div>
         <button className="workspace-switch"><div className="workspace-logo">W</div><span className="workspace-copy"><strong>WorkSphere</strong><small>{user ? 'Connected workspace' : 'Sign in to connect'}</small></span><ChevronDown size={15} /></button>
         {['WORKSPACE', 'MANAGE', 'INSIGHTS'].map((group) => <div className="nav-group" key={group}><p className="nav-caption">{group}</p>{visibleNav.filter((item) => item.group === group).map((item) => <button key={item.label} className={`nav-item ${active === item.label ? 'nav-active' : ''}`} onClick={() => { setActive(item.label); setMobileOpen(false); }}><item.icon size={17} strokeWidth={1.8} /><span>{item.label}</span></button>)}</div>)}
-        <div className="sidebar-bottom">{portal === 'admin' && <button className="nav-item" onClick={() => { window.location.href = '/super-admin'; }}><Users size={17} strokeWidth={1.8} /><span>Super Admin Portal</span></button>}{portal === 'super-admin' && <button className="nav-item" onClick={() => { window.location.href = '/admin'; }}><Users size={17} strokeWidth={1.8} /><span>Company Admin Portal</span></button>}{['company_admin','super_admin'].includes(user?.role ?? '') && <button className="nav-item" onClick={() => setActive(user?.role === 'super_admin' ? 'System settings' : 'Settings')}><Settings2 size={17} /><span>Settings</span></button>}<div className="profile"><div className="avatar avatar-indigo">{user?.name.split(/\s+/).map((part) => part[0]).slice(0, 2).join('') ?? '—'}</div><span className="profile-copy"><strong>{user?.name ?? 'Not signed in'}</strong><small>{user?.role?.replace('_', ' ') ?? 'Live workspace'}</small></span>{user ? <button className="profile-signout" onClick={() => { window.dispatchEvent(new Event('worksphere:clerk-signout')); if(apiBase) void fetch(`${apiBase}/api/auth/logout`, { method: 'POST', credentials: 'include' }).catch(() => undefined); localStorage.removeItem('worksphere_access_token'); localStorage.removeItem('worksphere_user'); setUser(null); setConnected(false); setSummaryLoaded(false); setSummary(emptySummary); setActive('Overview'); }}>Sign out</button> : <MoreHorizontal size={18} />}</div></div>
+        <div className="sidebar-bottom">{portal === 'admin' && <button className="nav-item" onClick={() => { window.location.href = '/super-admin'; }}><Users size={17} strokeWidth={1.8} /><span>Super Admin Portal</span></button>}{portal === 'super-admin' && <button className="nav-item" onClick={() => { window.location.href = '/admin'; }}><Users size={17} strokeWidth={1.8} /><span>Company Admin Portal</span></button>}{['company_admin','super_admin'].includes(user?.role ?? '') && <button className="nav-item" onClick={() => setActive(user?.role === 'super_admin' ? 'System settings' : 'Settings')}><Settings2 size={17} /><span>Settings</span></button>}<div className="profile"><div className="avatar avatar-indigo">{user?.name.split(/\s+/).map((part) => part[0]).slice(0, 2).join('') ?? '—'}</div><span className="profile-copy"><strong>{user?.name ?? 'Not signed in'}</strong><small>{user?.role?.replace('_', ' ') ?? 'Live workspace'}</small></span>{user ? <button className="profile-signout" onClick={() => { window.dispatchEvent(new Event('worksphere:clerk-signout')); if(apiBase) void fetch(`${apiBase}/api/auth/logout`, { method: 'POST', credentials: 'include' }).catch(() => undefined); localStorage.removeItem('worksphere_access_token'); localStorage.removeItem('worksphere_user'); localStorage.removeItem('worksphere_summary_cache'); setUser(null); setConnected(false); setSummaryLoaded(false); setSummary(emptySummary); setActive('Overview'); }}>Sign out</button> : <MoreHorizontal size={18} />}</div></div>
       </aside>
       {mobileOpen && <button className="scrim" onClick={() => setMobileOpen(false)} aria-label="Close navigation" />}
 
@@ -316,7 +352,7 @@ function App({ portal }: { portal?: 'admin' | 'super-admin' }) {
             <article className="panel workload-panel"><div className="panel-heading"><div><h2>Team workload</h2><p>Tasks assigned this week</p></div><button className="more-button" aria-label="More workload options"><MoreHorizontal size={19} /></button></div><div className="workload-list">{summary.workload.map((person) => <div className="workload-row" key={person.name}><div className={`avatar avatar-${person.color}`}>{person.initials}</div><div className="workload-info"><div className="workload-label"><span><strong>{person.name}</strong><small>{person.role}</small></span><b>{person.done}/{person.total}</b></div><div className="progress-track"><i style={{ width: `${(person.done / person.total) * 100}%` }} /></div></div></div>)}</div><button className="workload-link" onClick={() => setActive('People')}>See team workload <ChevronRight size={14} /></button></article></section>
 
           <footer className="page-footer"><span><span className="footer-dot" />Live database records</span><span>Dashboard data loaded</span></footer>
-          </> : <section className="module-placeholder panel"><div className="module-icon"><CircleAlert size={20} /></div><h2>Dashboard data unavailable</h2><p>Live workspace statistics are shown after the authenticated database query succeeds.</p></section>}
+          </> : <section className="module-placeholder panel"><div className="module-icon">{connected ? <CircleAlert size={20} /> : <Sparkles size={20} />}</div><h2>{connected ? 'Loading live workspace data?' : 'Sign in to view live Project activity'}</h2><p>{connected ? 'Reconnecting to the live workspace API. The chart will appear automatically.' : 'Sign in with your WorkSphere account to load real workspace data and the animated Project activity graph.'}</p>{connected ? <button className="primary-button" onClick={() => window.location.reload()}>Retry <ChevronRight size={14} /></button> : <button className="primary-button" onClick={() => setShowLogin(true)}>Sign in <ChevronRight size={14} /></button>}</section>}
           </> :
           active === 'Features' ? <FeaturesPage available={visibleNav.map((item) => item.label)} onNavigate={setActive} /> :
           user?.role === 'super_admin' && ['Users', 'Admins', 'Projects', 'Roles & permissions', 'System settings', 'Audit logs', 'Global reports', 'Notifications'].includes(active) ? <SuperAdminPage apiBase={apiBase} section={active} userId={user.id} /> :
