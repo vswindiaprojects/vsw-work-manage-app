@@ -198,7 +198,7 @@ export default function ActivityChart({ data, connected = false, cumulative = fa
           return <g key={k}><line x1={38} x2={734} y1={y} y2={y} stroke="#eef0f5" /><text x={30} y={y + 4} textAnchor="end" fill="#8d93a5" fontSize={11}>{Math.round(v)}</text></g>;
         })}
         {data.map((d, i) => labelSet.has(i) ? (
-          <text key={i} x={X(i)} y={162} textAnchor="middle" fill="#8d93a5" fontSize={11}>{d.month}</text>
+          <text key={i} x={X(i)} y={162} textAnchor={i === n - 1 ? 'end' : i === 0 ? 'start' : 'middle'} fill="#8d93a5" fontSize={11}>{d.month}</text>
         ) : null)}
 
         {mode === 'bars' ? (
