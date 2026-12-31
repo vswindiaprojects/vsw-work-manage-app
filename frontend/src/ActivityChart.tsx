@@ -161,7 +161,8 @@ export default function ActivityChart({ data, connected = false, cumulative = fa
   }
 
   const countE = mode === 'bars' ? easeOutCubic(t) : easeInOutCubic(t);
-  const labelEvery = n > 40 ? Math.ceil(n / 10) : n > 16 ? 3 : 1;
+  const labelCount = Math.min(n, n <= 16 ? n : 10);
+  const labelSet = new Set(Array.from({ length: labelCount }, (_, k) => Math.round((k * (n - 1)) / Math.max(1, labelCount - 1))));
   const btnStyle = (active: boolean): CSSProperties => ({
     font: 'inherit', fontSize: 12, background: '#fff', color: active ? '#5b50e8' : '#1c2033',
     border: `1px solid ${active ? '#5b50e8' : '#e8eaf2'}`, borderRadius: 8, padding: '5px 11px', cursor: 'pointer',
@@ -196,7 +197,7 @@ export default function ActivityChart({ data, connected = false, cumulative = fa
           const y = Y(v);
           return <g key={k}><line x1={38} x2={734} y1={y} y2={y} stroke="#eef0f5" /><text x={30} y={y + 4} textAnchor="end" fill="#8d93a5" fontSize={11}>{Math.round(v)}</text></g>;
         })}
-        {data.map((d, i) => (i % labelEvery === 0 || i === n - 1) ? (
+        {data.map((d, i) => labelSet.has(i) ? (
           <text key={i} x={X(i)} y={162} textAnchor="middle" fill="#8d93a5" fontSize={11}>{d.month}</text>
         ) : null)}
 

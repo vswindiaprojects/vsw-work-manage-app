@@ -86,8 +86,9 @@ function setup(){
     const v=top*k/4,y=Y(v);
     h+=`<line x1="40" x2="734" y1="${y}" y2="${y}" stroke="var(--grid)"/><text x="30" y="${y+4}" text-anchor="end">${Math.round(v)}</text>`;
   }
-  const step=n>40?Math.ceil(n/10):n>16?3:1;
-  labels.forEach((m,i)=>{ if(i%step===0||i===n-1) h+=`<text x="${X(i)}" y="172" text-anchor="middle">${m}</text>`; });
+  const lc=Math.min(n,n<=16?n:10);
+  const li=new Set(Array.from({length:lc},(_,k)=>Math.round((k*(n-1))/Math.max(1,lc-1))));
+  labels.forEach((m,i)=>{ if(li.has(i)) h+=`<text x="${X(i)}" y="172" text-anchor="middle">${m}</text>`; });
   h+=`<path id="area" fill="url(#taskFill)" fill-opacity=".16"/><path id="lp" fill="none" style="stroke:var(--p)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/><path id="lt" fill="none" style="stroke:var(--t)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>`;
   h+=`<defs><linearGradient id="taskFill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#3b82f6" stop-opacity=".18"/><stop offset="100%" stop-color="#3b82f6" stop-opacity=".02"/></linearGradient></defs>`;
   [[projects,'--p'],[tasks,'--t']].forEach(([d,c])=>d.forEach((v,i)=>{
