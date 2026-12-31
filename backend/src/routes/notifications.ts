@@ -8,9 +8,9 @@ router.use(authenticate);
 
 router.get('/', async (req, res, next) => {
   if (!req.user?.companyId) return res.status(403).json({ error: 'Company account required.' });
-  const limit = Math.min(50, Math.max(1, Number(req.query.limit) || 20));
+  const limit = Math.floor(Math.min(50, Math.max(1, Number(req.query.limit) || 20)));
   try {
-    const [rows] = await pool.execute<RowDataPacket[]>('SELECT id, kind, title, body, entity_type AS entityType, entity_id AS entityId, read_at AS readAt, created_at AS createdAt FROM notifications WHERE company_id=? AND user_id=? ORDER BY created_at DESC LIMIT ?', [req.user.companyId, req.user.id, limit]);
+    const [rows] = await pool.execute<RowDataPacket[]>(`SELECT id, kind, title, body, entity_type AS entityType, entity_id AS entityId, read_at AS readAt, created_at AS createdAt FROM notifications WHERE company_id=? AND user_id=? ORDER BY created_at DESC LIMIT ${limit}`, [req.user.companyId, req.user.id]);
     const [unreadRows] = await pool.execute<RowDataPacket[]>('SELECT COUNT(*) AS total FROM notifications WHERE company_id=? AND user_id=? AND read_at IS NULL', [req.user.companyId, req.user.id]);
     const unreadCount = Number(unreadRows[0]?.total ?? 0);
     return res.json({ data: rows, unreadCount });

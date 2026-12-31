@@ -7,12 +7,12 @@ const router = Router();
 router.use(authenticate);
 
 const portals: Record<string, { title: string; navigation: string[] }> = {
-  super_admin: { title: 'Global dashboard', navigation: ['Global dashboard', 'Users', 'Admins', 'Projects', 'Roles & permissions', 'System settings', 'Audit logs', 'Global reports', 'Billing', 'Notifications'] },
-  company_admin: { title: 'Workspace dashboard', navigation: ['Overview', 'Projects', 'My tasks', 'Clients', 'People', 'Team assignment', 'Attendance', 'Time tracking', 'Resource planning', 'Calendar', 'Risks', 'Issues', 'Documents', 'Forms', 'Approvals', 'Billing', 'Reports', 'AI assistant', 'Goals & OKRs', 'Automation', 'Inbox', 'Settings'] },
-  project_manager: { title: 'Project dashboard', navigation: ['Project dashboard', 'Projects', 'My tasks', 'Team assignment', 'Milestones', 'Resource planning', 'Calendar', 'Risks', 'Issues', 'Documents', 'Client communication', 'Forms', 'Reports', 'AI assistant'] },
-  team_leader: { title: 'Team dashboard', navigation: ['Team dashboard', 'Team members', 'My tasks', 'Workload', 'Resource planning', 'Calendar', 'Approvals', 'Issues', 'Documents', 'Assigned forms', 'Reports', 'AI assistant'] },
-  employee: { title: 'My dashboard', navigation: ['My dashboard', 'My tasks', 'My projects', 'Attendance', 'Calendar', 'Time tracking', 'My leave', 'File upload', 'Comments', 'Issues', 'Resource planning', 'Reports', 'AI assistant', 'Inbox', 'Assigned forms'] },
-  client: { title: 'Client dashboard', navigation: ['Client dashboard', 'My projects', 'Milestones', 'Documents', 'Approvals', 'Feedback', 'Communication', 'Billing', 'Reports'] },
+  super_admin: { title: 'Global dashboard', navigation: ['Global dashboard', 'Features', 'Users', 'Admins', 'Projects', 'Roles & permissions', 'System settings', 'Audit logs', 'Global reports', 'Billing', 'Notifications'] },
+  company_admin: { title: 'Workspace dashboard', navigation: ['Overview', 'Features', 'Projects', 'Portfolios', 'Templates', 'My tasks', 'Clients', 'People', 'Team assignment', 'Attendance', 'Time tracking', 'Resource planning', 'Calendar', 'Risks', 'Issues', 'Documents', 'Forms', 'Approvals', 'Cross-team', 'Billing', 'Reports', 'AI assistant', 'Goals & OKRs', 'Strategic planning', 'Automation', 'Inbox', 'Settings'] },
+  project_manager: { title: 'Project dashboard', navigation: ['Project dashboard', 'Features', 'Projects', 'Portfolios', 'Templates', 'My tasks', 'Team assignment', 'Milestones', 'Resource planning', 'Calendar', 'Risks', 'Issues', 'Documents', 'Client communication', 'Forms', 'Approvals', 'Cross-team', 'Reports', 'AI assistant', 'Strategic planning'] },
+  team_leader: { title: 'Team dashboard', navigation: ['Team dashboard', 'Features', 'Team members', 'My tasks', 'Workload', 'Resource planning', 'Calendar', 'Approvals', 'Cross-team', 'Issues', 'Documents', 'Assigned forms', 'Reports', 'AI assistant'] },
+  employee: { title: 'My dashboard', navigation: ['My dashboard', 'Features', 'My tasks', 'My projects', 'Attendance', 'Calendar', 'Time tracking', 'My leave', 'Approvals', 'File upload', 'Comments', 'Issues', 'Resource planning', 'Cross-team', 'Reports', 'AI assistant', 'Inbox', 'Assigned forms'] },
+  client: { title: 'Client dashboard', navigation: ['Client dashboard', 'Features', 'My projects', 'Milestones', 'Documents', 'Approvals', 'Feedback', 'Communication', 'Billing', 'Reports'] },
 };
 
 router.get('/me', async (req, res, next) => {

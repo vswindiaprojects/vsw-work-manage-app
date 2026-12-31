@@ -34,6 +34,11 @@ import resourceRoutes from './routes/resources.js';
 import reportRoutes from './routes/reports.js';
 import assistantRoutes from './routes/assistant.js';
 import superAdminRoutes from './routes/superAdmin.js';
+import portfolioRoutes from './routes/portfolios.js';
+import templateRoutes from './routes/templates.js';
+import collaborationRoutes from './routes/collaboration.js';
+import strategicPlanningRoutes from './routes/strategicPlanning.js';
+import approvalRoutes from './routes/approvals.js';
 
 requiredSecret();
 const app = express();
@@ -90,6 +95,11 @@ app.use('/api/resources', resourceRoutes);
 app.use('/api/reports', reportRoutes);
 app.use('/api/assistant', rateLimit({ windowMs: 60 * 1000, limit: 15, standardHeaders: 'draft-8', legacyHeaders: false }));
 app.use('/api/assistant', assistantRoutes);
+app.use('/api/portfolios', portfolioRoutes);
+app.use('/api/templates', templateRoutes);
+app.use('/api/collaboration', collaborationRoutes);
+app.use('/api/strategic-planning', strategicPlanningRoutes);
+app.use('/api/approvals', approvalRoutes);
 app.use('/api', riskIssueRoutes);
 app.use((_req, res) => res.status(404).json({ error: 'Endpoint not found.' }));
 app.use((error: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {

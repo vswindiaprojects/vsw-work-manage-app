@@ -1,11 +1,13 @@
 import type { RowDataPacket } from 'mysql2';
 import { pool } from '../db/pool.js';
 
-type Trigger = 'task_created' | 'task_assigned' | 'task_status_changed' | 'deadline_approaching';
+type Trigger = 'task_created' | 'task_assigned' | 'task_status_changed' | 'task_completed' | 'deadline_approaching';
 type Action =
   | { type: 'notify_assignees' }
   | { type: 'notify_admins' }
+  | { type: 'notify_project_manager' }
   | { type: 'create_task_approval' }
+  | { type: 'set_priority'; priority: 'low' | 'medium' | 'high' | 'urgent' }
   | { type: 'assign_employees'; employeeIds: number[] };
 type Conditions = { status?: string; priority?: string; daysBefore?: number };
 
@@ -15,7 +17,7 @@ export async function runTaskAutomations(companyId: number, trigger: Trigger, ta
   const connection = await pool.getConnection();
   try {
     const [taskRows] = await connection.execute<RowDataPacket[]>(
-      'SELECT id, created_by AS createdBy, title, status, priority, due_date AS dueDate FROM tasks WHERE id=? AND company_id=?',
+      'SELECT id, project_id AS projectId, created_by AS createdBy, title, status, priority, due_date AS dueDate FROM tasks WHERE id=? AND company_id=?',
       [taskId, companyId],
     );
     const task = taskRows[0];
@@ -39,7 +41,7 @@ export async function runTaskAutomations(companyId: number, trigger: Trigger, ta
           for (const action of actions) {
             if (action.type === 'notify_assignees') {
               const [assignees] = await connection.execute<RowDataPacket[]>(
-                'SELECT u.id AS userId FROM task_assignees ta JOIN employees e ON e.id=ta.employee_id JOIN users u ON u.id=e.user_id WHERE ta.task_id=? AND e.company_id=? AND e.employment_status=\'active\'',
+                "SELECT u.id AS userId FROM task_assignees ta JOIN employees e ON e.id=ta.employee_id JOIN users u ON u.id=e.user_id WHERE ta.task_id=? AND e.company_id=? AND e.employment_status='active'",
                 [taskId, companyId],
               );
               for (const user of assignees) await connection.execute(
@@ -49,13 +51,30 @@ export async function runTaskAutomations(companyId: number, trigger: Trigger, ta
               details.push({ action: action.type, count: assignees.length });
             } else if (action.type === 'notify_admins') {
               const [admins] = await connection.execute<RowDataPacket[]>(
-                'SELECT id FROM users WHERE company_id=? AND role=\'company_admin\' AND status=\'active\'', [companyId],
+                "SELECT id FROM users WHERE company_id=? AND role='company_admin' AND status='active'", [companyId],
               );
               for (const admin of admins) await connection.execute(
                 'INSERT INTO notifications (company_id,user_id,kind,title,body,entity_type,entity_id) VALUES (?,?,?,?,?,?,?)',
                 [companyId, admin.id, 'automation', `Automation: ${rule.name}`, task.title, 'task', taskId],
               );
               details.push({ action: action.type, count: admins.length });
+            } else if (action.type === 'notify_project_manager') {
+              const [managers] = await connection.execute<RowDataPacket[]>(
+                `SELECT DISTINCT u.id AS userId FROM projects p
+                 JOIN employees e ON e.id=p.manager_id AND e.company_id=p.company_id
+                 JOIN users u ON u.id=e.user_id AND u.company_id=p.company_id
+                 WHERE p.id=? AND p.company_id=? AND u.status='active'`,
+                [task.projectId, companyId],
+              );
+              for (const manager of managers) await connection.execute(
+                'INSERT INTO notifications (company_id,user_id,kind,title,body,entity_type,entity_id) VALUES (?,?,?,?,?,?,?)',
+                [companyId, manager.userId, 'automation', `Automation: ${rule.name}`, task.title, 'task', taskId],
+              );
+              details.push({ action: action.type, count: managers.length });
+            } else if (action.type === 'set_priority') {
+              await connection.execute('UPDATE tasks SET priority=? WHERE id=? AND company_id=?', [action.priority, taskId, companyId]);
+              task.priority = action.priority;
+              details.push({ action: action.type, priority: action.priority });
             } else if (action.type === 'assign_employees') {
               const ids = [...new Set(action.employeeIds)];
               if (ids.length) {
@@ -75,7 +94,7 @@ export async function runTaskAutomations(companyId: number, trigger: Trigger, ta
               }
             } else if (action.type === 'create_task_approval') {
               const [existing] = await connection.execute<RowDataPacket[]>(
-                'SELECT id FROM approvals WHERE company_id=? AND entity_type=\'task\' AND entity_id=? AND status=\'pending\' LIMIT 1',
+                "SELECT id FROM approvals WHERE company_id=? AND entity_type='task' AND entity_id=? AND status='pending' LIMIT 1",
                 [companyId, taskId],
               );
               if (!existing.length) {
@@ -83,9 +102,9 @@ export async function runTaskAutomations(companyId: number, trigger: Trigger, ta
                   'INSERT INTO approvals (company_id,requested_by,entity_type,entity_id,title) VALUES (?,?,?,?,?)',
                   [companyId, task.createdBy, 'task', taskId, `Review completed task: ${task.title}`],
                 );
-                await connection.execute('INSERT INTO approval_steps (approval_id,step_number,approver_role) VALUES (?,1,\'company_admin\')', [approval.insertId]);
+                await connection.execute("INSERT INTO approval_steps (approval_id,step_number,approver_role) VALUES (?,1,'company_admin')", [approval.insertId]);
                 const [admins] = await connection.execute<RowDataPacket[]>(
-                  'SELECT id FROM users WHERE company_id=? AND role=\'company_admin\' AND status=\'active\'', [companyId],
+                  "SELECT id FROM users WHERE company_id=? AND role='company_admin' AND status='active'", [companyId],
                 );
                 for (const admin of admins) await connection.execute(
                   'INSERT INTO notifications (company_id,user_id,kind,title,body,entity_type,entity_id) VALUES (?,?,?,?,?,?,?)',

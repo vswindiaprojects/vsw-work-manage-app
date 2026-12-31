@@ -93,7 +93,7 @@ router.post('/', async (req, res, next) => {
     }
     await connection.execute('INSERT INTO activity_logs (company_id, actor_user_id, entity_type, entity_id, action, after_json) VALUES (?, ?, ?, ?, ?, ?)', [company, req.user!.id, 'task', result.insertId, 'created', JSON.stringify(data)]);
     await connection.commit();
-    try { await runTaskAutomations(company, 'task_created', Number(result.insertId)); if (assigneeIds.length) await runTaskAutomations(company, 'task_assigned', Number(result.insertId)); } catch (automationError) { console.error('Task creation automation failed.', automationError); }
+    try { await runTaskAutomations(company, 'task_created', Number(result.insertId)); if (assigneeIds.length) await runTaskAutomations(company, 'task_assigned', Number(result.insertId)); if (data.status === 'completed') await runTaskAutomations(company, 'task_completed', Number(result.insertId)); } catch (automationError) { console.error('Task creation automation failed.', automationError); }
     return res.status(201).json({ data: { id: result.insertId, ...data, assigneeIds: [...new Set(data.assigneeIds)], assigneeNames: '', completedAt: data.status === 'completed' ? new Date() : null } });
   } catch (error) { await connection.rollback(); return next(error); }
   finally { connection.release(); }
@@ -151,7 +151,7 @@ router.patch('/:id', async (req, res, next) => {
     await connection.execute('INSERT INTO activity_logs (company_id, actor_user_id, entity_type, entity_id, action, before_json, after_json) VALUES (?, ?, ?, ?, ?, ?, ?)', [company, req.user!.id, 'task', id, 'updated', JSON.stringify(rows[0]), JSON.stringify(data)]);
     const [updated] = await connection.execute<RowDataPacket[]>(`SELECT t.id, t.project_id AS projectId, t.title, t.description, t.status, t.priority, t.due_date AS dueDate, t.completed_at AS completedAt, GROUP_CONCAT(DISTINCT e.id ORDER BY e.id) AS assigneeIds, GROUP_CONCAT(DISTINCT u.full_name ORDER BY e.id SEPARATOR ', ') AS assigneeNames FROM tasks t LEFT JOIN task_assignees ta ON ta.task_id=t.id LEFT JOIN employees e ON e.id=ta.employee_id AND e.company_id=t.company_id LEFT JOIN users u ON u.id=e.user_id WHERE t.id=? AND t.company_id=? GROUP BY t.id`, [id, company]);
     await connection.commit();
-    try { if (data.status && data.status !== rows[0].status) await runTaskAutomations(company, 'task_status_changed', id); if (data.assigneeIds) await runTaskAutomations(company, 'task_assigned', id); } catch (automationError) { console.error('Task update automation failed.', automationError); }
+    try { if (data.status && data.status !== rows[0].status) await runTaskAutomations(company, 'task_status_changed', id); if (data.status === 'completed' && rows[0].status !== 'completed') await runTaskAutomations(company, 'task_completed', id); if (data.assigneeIds) await runTaskAutomations(company, 'task_assigned', id); } catch (automationError) { console.error('Task update automation failed.', automationError); }
     const result = updated[0] ?? { ...rows[0], ...data, id };
     return res.json({ data: { ...result, assigneeIds: result.assigneeIds ? String(result.assigneeIds).split(',').map(Number) : [], assigneeNames: result.assigneeNames ?? '' } });
   } catch (error) { await connection.rollback(); return next(error); }
