@@ -45,7 +45,7 @@ router.get('/summary', authenticate, async (req, res, next) => {
     const today = localDate(new Date(), timezone);
     const weekStart = weekStartDate(today);
     const params = allCompanies ? [] : [req.user!.companyId!];
-    const [clients, employees, projects, tasks, overdue, present, projectTrend, taskTrend, recentTasks, workload] = await Promise.all([
+    const [clients, employees, projects, tasks, overdue, present, projectTrend, taskTrend, dayProjectTrend, dayTaskTrend, recentTasks, workload] = await Promise.all([
       pool.execute<RowDataPacket[]>(`SELECT COUNT(*) AS total FROM clients WHERE ${allCompanies ? '1=1' : 'company_id = ?'} AND status = 'active'`, params),
       pool.execute<RowDataPacket[]>(`SELECT COUNT(*) AS total FROM employees WHERE ${allCompanies ? '1=1' : 'company_id = ?'} AND employment_status = 'active'`, params),
       pool.execute<RowDataPacket[]>(`SELECT COUNT(*) AS total FROM projects WHERE ${allCompanies ? '1=1' : 'company_id = ?'} AND status = 'active'`, params),
@@ -54,6 +54,8 @@ router.get('/summary', authenticate, async (req, res, next) => {
       pool.execute<RowDataPacket[]>(`SELECT COUNT(DISTINCT employee_id) AS total FROM attendance WHERE ${allCompanies ? '1=1' : 'company_id = ?'} AND work_date = ? AND status IN ('present','half_day')`, [...params, today]),
       pool.execute<RowDataPacket[]>(`SELECT DATE_FORMAT(created_at, '%Y-%m') AS month_key, COUNT(*) AS total FROM projects WHERE ${allCompanies ? '1=1' : 'company_id = ?'} AND created_at >= DATE_SUB(CURDATE(), INTERVAL 11 MONTH) GROUP BY month_key ORDER BY month_key`, params),
       pool.execute<RowDataPacket[]>(`SELECT DATE_FORMAT(completed_at, '%Y-%m') AS month_key, COUNT(*) AS total FROM tasks WHERE ${allCompanies ? '1=1' : 'company_id = ?'} AND completed_at IS NOT NULL AND completed_at >= DATE_SUB(CURDATE(), INTERVAL 11 MONTH) GROUP BY month_key ORDER BY month_key`, params),
+      pool.execute<RowDataPacket[]>(`SELECT DATE_FORMAT(created_at, '%d') AS day_key, COUNT(*) AS total FROM projects WHERE ${allCompanies ? '1=1' : 'company_id = ?'} AND created_at >= DATE_FORMAT(CURDATE(), '%Y-%m-01') GROUP BY day_key`, params),
+      pool.execute<RowDataPacket[]>(`SELECT DATE_FORMAT(completed_at, '%d') AS day_key, COUNT(*) AS total FROM tasks WHERE ${allCompanies ? '1=1' : 'company_id = ?'} AND completed_at IS NOT NULL AND completed_at >= DATE_FORMAT(CURDATE(), '%Y-%m-01') GROUP BY day_key`, params),
       pool.execute<RowDataPacket[]>(`SELECT t.id, t.title, t.status, t.priority, t.due_date, p.name AS project_name, u.full_name AS assignee_name FROM tasks t JOIN projects p ON p.id=t.project_id LEFT JOIN (SELECT task_id, MIN(employee_id) AS employee_id FROM task_assignees GROUP BY task_id) ta ON ta.task_id=t.id LEFT JOIN employees e ON e.id=ta.employee_id LEFT JOIN users u ON u.id=e.user_id WHERE ${allCompanies ? '1=1' : 't.company_id = ?'} AND t.status NOT IN ('completed','cancelled') ORDER BY t.due_date IS NULL, t.due_date ASC LIMIT 8`, params),
       pool.execute<RowDataPacket[]>(`SELECT e.id, u.full_name, e.designation, COUNT(t.id) AS task_count, SUM(t.status='completed') AS completed_count FROM employees e JOIN users u ON u.id=e.user_id LEFT JOIN task_assignees ta ON ta.employee_id=e.id AND ta.assigned_at >= ? LEFT JOIN tasks t ON t.id=ta.task_id AND t.company_id=e.company_id AND t.status NOT IN ('cancelled') WHERE ${allCompanies ? '1=1' : 'e.company_id = ?'} AND e.employment_status='active' GROUP BY e.id, u.full_name, e.designation ORDER BY task_count DESC LIMIT 5`, allCompanies ? [weekStart] : [weekStart, req.user!.companyId!]),
     ]);
@@ -64,7 +66,25 @@ router.get('/summary', authenticate, async (req, res, next) => {
     const taskTrendRows = taskTrend[0] as RowDataPacket[];
     const trendMap = new Map<string, { projects: number; tasks: number }>();
     for (const row of projectTrendRows) trendMap.set(row.month_key, { projects: number(row.total), tasks: 0 });
-    for (const row of taskTrendRows) trendMap.set(row.month_key, { projects: trendMap.get(row.month_key)?.projects ?? 0, tasks: number(row.total) });
+    for (const row of taskTrendRows) {
+      const prev = trendMap.get(row.month_key);
+      trendMap.set(row.month_key, { projects: prev?.projects ?? 0, tasks: number(row.total) });
+    }
+    const year = Number(today.slice(0, 4));
+    const fullYearTrend = Array.from({ length: 12 }, (_, i) => {
+      const key = `${year}-${String(i + 1).padStart(2, '0')}`;
+      const values = trendMap.get(key) ?? { projects: 0, tasks: 0 };
+      return { month: new Date(`${key}-01T00:00:00Z`).toLocaleString('en', { month: 'short', timeZone: 'UTC' }), projects: values.projects, tasks: values.tasks };
+    });
+    const daysInMonth = new Date(Date.UTC(year, Number(today.slice(5, 7)), 0)).getUTCDate();
+    const dayProjMap = new Map<string, number>();
+    const dayTaskMap = new Map<string, number>();
+    for (const row of dayProjectTrend[0] as RowDataPacket[]) dayProjMap.set(String(Number(row.day_key)), number(row.total));
+    for (const row of dayTaskTrend[0] as RowDataPacket[]) dayTaskMap.set(String(Number(row.day_key)), number(row.total));
+    const dailyTrend = Array.from({ length: daysInMonth }, (_, i) => {
+      const day = String(i + 1);
+      return { month: day, projects: dayProjMap.get(day) ?? 0, tasks: dayTaskMap.get(day) ?? 0 };
+    });
     const taskRows = recentTasks[0] as RowDataPacket[];
     const workloadRows = workload[0] as RowDataPacket[];
     const initial = (name: string) => name.split(/\s+/).slice(0, 2).map((part) => part[0] ?? '').join('').toUpperCase();
@@ -72,7 +92,8 @@ router.get('/summary', authenticate, async (req, res, next) => {
       clients: count(clients), employees: activeEmployees, activeProjects: count(projects), pendingTasks: count(tasks),
       overdueTasks: count(overdue), presentToday,
       attendanceRate: activeEmployees ? Math.round((presentToday / activeEmployees) * 100) : 0,
-      projectTrend: [...trendMap.entries()].sort(([left], [right]) => left.localeCompare(right)).map(([monthKey, values]) => ({ month: new Date(`${monthKey}-01T00:00:00Z`).toLocaleString('en', { month: 'short', timeZone: 'UTC' }), ...values })),
+      projectTrend: fullYearTrend,
+      dailyTrend,
       tasks: taskRows.map((row, index) => ({ id: number(row.id), title: row.title, project: row.project_name, assignee: row.assignee_name ?? 'Unassigned', initials: initial(row.assignee_name ?? 'Unassigned'), color: palette[index % palette.length], due: date(row.due_date) || 'No date', priority: row.priority[0].toUpperCase() + row.priority.slice(1), status: label(row.status) })),
       workload: workloadRows.map((row, index) => ({ name: row.full_name, initials: initial(row.full_name), role: row.designation || 'Team member', done: number(row.completed_count), total: Math.max(1, number(row.task_count)), color: palette[index % palette.length] })),
     } });

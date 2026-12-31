@@ -39,6 +39,7 @@ type Summary = {
   clients: number; employees: number; activeProjects: number; pendingTasks: number;
   overdueTasks: number; presentToday: number; attendanceRate: number;
   projectTrend: { month: string; projects: number; tasks: number }[];
+  dailyTrend: { month: string; projects: number; tasks: number }[];
   tasks: { id: number; title: string; project: string; assignee: string; initials: string; color: string; due: string; priority: string; status: string }[];
   workload: { name: string; initials: string; role: string; done: number; total: number; color: string }[];
 };
@@ -78,7 +79,7 @@ const nav = [
 
 const emptySummary: Summary = {
   clients: 0, employees: 0, activeProjects: 0, pendingTasks: 0, overdueTasks: 0,
-  presentToday: 0, attendanceRate: 0, projectTrend: [], tasks: [], workload: [],
+  presentToday: 0, attendanceRate: 0, projectTrend: [], dailyTrend: [], tasks: [], workload: [],
 };
 
 const formatDate = new Intl.DateTimeFormat('en', { weekday: 'long', month: 'long', day: 'numeric' });
@@ -91,6 +92,7 @@ function App({ portal }: { portal?: 'admin' | 'super-admin' }) {
   const [portalData, setPortalData] = useState<any>(null);
   const [connected, setConnected] = useState(false);
   const [summaryLoaded, setSummaryLoaded] = useState(false);
+  const [trendRange, setTrendRange] = useState<'year' | 'month'>('year');
   const [user, setUser] = useState<AppUser | null>(() => { try { return JSON.parse(localStorage.getItem('worksphere_user') ?? 'null') as AppUser | null; } catch { return null; } });
   const [search, setSearch] = useState('');
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -295,7 +297,7 @@ function App({ portal }: { portal?: 'admin' | 'super-admin' }) {
             <StatCard icon={<CircleCheck size={17} />} label="Tasks to complete" value={summary.pendingTasks} foot={`${summary.overdueTasks} overdue`} tone="peach-tint" />
           </section>
 
-          <section className="dashboard-grid"><article className="panel progress-panel"><div className="panel-heading"><div><h2>Project activity</h2><p>Tasks completed across your workspace</p></div><button className="select-button">This year <ChevronDown size={14} /></button></div><div className="chart-legend"><span><i className="legend-dot indigo-dot" />Projects</span><span><i className="legend-dot blue-dot" />Tasks completed</span></div><div className="chart-wrap"><Suspense fallback={<div className="chart-loading">Loading chart…</div>}><ActivityChart data={summary.projectTrend} connected={connected} /></Suspense></div></article>
+          <section className="dashboard-grid"><article className="panel progress-panel"><div className="panel-heading"><div><h2>Project activity</h2><p>Tasks completed across your workspace</p></div><select className="select-button" aria-label="Project activity range" value={trendRange} onChange={(e) => setTrendRange(e.target.value as 'year' | 'month')} style={{ cursor: 'pointer', paddingRight: 10 }}><option value="year">This year</option><option value="month">This month (daily)</option></select></div><div className="chart-legend"><span><i className="legend-dot indigo-dot" />Projects</span><span><i className="legend-dot blue-dot" />Tasks completed</span></div><div className="chart-wrap"><Suspense fallback={<div className="chart-loading">Loading chart…</div>}><ActivityChart data={trendRange === 'year' ? summary.projectTrend : summary.dailyTrend} connected={connected} /></Suspense></div></article>
 
             <article className="panel attendance-panel"><div className="panel-heading"><div><h2>Today’s attendance</h2><p>Employee check-in overview</p></div><button className="more-button" aria-label="More attendance options"><MoreHorizontal size={19} /></button></div><div className="attendance-total"><div className="attendance-ring"><div><strong>{summary.attendanceRate}%</strong><small>attendance</small></div></div><div className="attendance-count"><span><i className="legend-dot indigo-dot" />Present <strong>{summary.presentToday}</strong></span><span><i className="legend-dot gray-dot" />Not checked in <strong>{Math.max(0, summary.employees - summary.presentToday)}</strong></span></div></div><div className="attendance-foot"><span><Clock3 size={15} />Live attendance records</span><button onClick={() => setActive('Attendance')}>View attendance <ChevronRight size={14} /></button></div></article>
           </section>
