@@ -150,7 +150,7 @@ function projectHealthLines(projects: Context['projects']) {
   return projects.slice(0, 12).map((p) => `- ${p.name}: status ${p.status}, progress ${p.progress}% (${p.completedTasks}/${p.taskCount} tasks completed), priority ${p.priority}, deadline ${dateStr(p.deadline)}${Number(p.overdueTasks) ? `, ${p.overdueTasks} overdue task(s)` : ''}.`);
 }
 
-function composeLiveDataAnswer(question: string, ctx: Context, mode: 'ask' | 'summary' | 'report'): string {
+function composeLiveDataAnswer(question: string, ctx: Context, mode: 'ask' | 'summary' | 'report', role: string): string {
   const q = question.toLowerCase();
   const lines: string[] = [];
   const overdue = ctx.overdueTasks;
@@ -310,7 +310,7 @@ function composeLiveDataAnswer(question: string, ctx: Context, mode: 'ask' | 'su
 
   if (wantTime) {
     const mins = Number(ctx.timeSummary?.minutes ?? 0);
-    lines.push(`Time tracking (last 30 days): ${(mins / 60).toFixed(1)} hours logged across ${ctx.timeSummary?.entries ?? 0} time entries${actor.role === 'employee' ? ' (your entries)' : ''}.`);
+    lines.push(`Time tracking (last 30 days): ${(mins / 60).toFixed(1)} hours logged across ${ctx.timeSummary?.entries ?? 0} time entries${role === 'employee' ? ' (your entries)' : ''}.`);
     return lines.join('\n');
   }
 
@@ -377,7 +377,7 @@ async function generate(question: string, actor: User, res: Response, reportMont
   if (geminiAnswer) {
     return res.json({ data: { answer: geminiAnswer, generatedAt: new Date().toISOString(), provider: 'Google AI (live workspace data)' } });
   }
-  return res.json({ data: { answer: composeLiveDataAnswer(question, context, mode), generatedAt: new Date().toISOString(), provider: 'WorkSphere Intelligence (live data)' } });
+  return res.json({ data: { answer: composeLiveDataAnswer(question, context, mode, actor.role), generatedAt: new Date().toISOString(), provider: 'WorkSphere Intelligence (live data)' } });
 }
 
 router.post('/ask', async (req, res, next) => {
