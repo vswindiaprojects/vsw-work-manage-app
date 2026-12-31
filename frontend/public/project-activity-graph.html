@@ -86,7 +86,7 @@ function setup(){
     const v=top*k/4,y=Y(v);
     h+=`<line x1="40" x2="734" y1="${y}" y2="${y}" stroke="var(--grid)"/><text x="30" y="${y+4}" text-anchor="end">${Math.round(v)}</text>`;
   }
-  const lc=Math.min(n,n<=16?n:10);
+  const lc=Math.min(n,n<=16?n:8);
   const li=new Set(Array.from({length:lc},(_,k)=>Math.round((k*(n-1))/Math.max(1,lc-1))));
   labels.forEach((m,i)=>{ if(li.has(i)){ const anc=i===n-1?'end':i===0?'start':'middle'; h+=`<text x="${X(i)}" y="172" text-anchor="${anc}">${m}</text>`; } });
   h+=`<path id="area" fill="url(#taskFill)" fill-opacity=".16"/><path id="lp" fill="none" style="stroke:var(--p)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/><path id="lt" fill="none" style="stroke:var(--t)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>`;

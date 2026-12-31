@@ -161,7 +161,7 @@ export default function ActivityChart({ data, connected = false, cumulative = fa
   }
 
   const countE = mode === 'bars' ? easeOutCubic(t) : easeInOutCubic(t);
-  const labelCount = Math.min(n, n <= 16 ? n : 10);
+  const labelCount = Math.min(n, n <= 16 ? n : 8);
   const labelSet = new Set(Array.from({ length: labelCount }, (_, k) => Math.round((k * (n - 1)) / Math.max(1, labelCount - 1))));
   const btnStyle = (active: boolean): CSSProperties => ({
     font: 'inherit', fontSize: 12, background: '#fff', color: active ? '#5b50e8' : '#1c2033',
