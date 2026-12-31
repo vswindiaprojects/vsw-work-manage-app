@@ -13,7 +13,7 @@ export default function EmployeesPage({ apiBase, signedIn, role = 'company_admin
     catch (caught) { setError(caught instanceof Error ? caught.message : 'Could not load employees.'); } finally { setLoading(false); }
   }
   useEffect(() => { void load(); }, [apiBase, signedIn]);
-  const visible = useMemo(() => employees.filter((employee) => (filter === 'all' || employee.employmentStatus === filter) && `${employee.fullName} ${employee.email} ${employee.department ?? ''} ${employee.employeeCode}`.toLowerCase().includes(search.toLowerCase())), [employees, filter, search]);
+  const visible = useMemo(() => (employees.filter((employee) => (filter === 'all' || employee.employmentStatus === filter) && `${employee.fullName} ${employee.email} ${employee.department ?? ''} ${employee.employeeCode}`.toLowerCase().includes(search.toLowerCase()))).slice().sort((a, b) => a.id - b.id), [employees, filter, search]);
   function saved(message: string) { setCreating(false); setEditing(null); setNotice(message); void load(); }
   return <section className="clients-page">
     <div className="client-summary"><article><span className="client-summary-icon lavender"><Users size={17} /></span><span><small>Team members</small><strong>{employees.length}</strong></span></article><article><span className="client-summary-icon mint"><UserRound size={17} /></span><span><small>Active</small><strong>{employees.filter((employee) => employee.employmentStatus === 'active').length}</strong></span></article><article><span className="client-summary-icon peach-tint"><BriefcaseBusiness size={17} /></span><span><small>Departments</small><strong>{new Set(employees.map((employee) => employee.department).filter(Boolean)).size}</strong></span></article></div>

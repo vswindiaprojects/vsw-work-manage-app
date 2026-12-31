@@ -43,7 +43,7 @@ export default function ProjectsPage({ apiBase, signedIn, role = '', onSignIn }:
   }
   useEffect(() => { void load(); }, [apiBase, signedIn]);
 
-  const visible = useMemo(() => projects.filter((project) => (filter === 'all' || project.status === filter) && `${project.name} ${project.code} ${project.clientName ?? ''}`.toLowerCase().includes(search.toLowerCase())), [projects, filter, search]);
+  const visible = useMemo(() => (projects.filter((project) => (filter === 'all' || project.status === filter) && `${project.name} ${project.code} ${project.clientName ?? ''}`.toLowerCase().includes(search.toLowerCase()))).slice().sort((a, b) => a.id - b.id), [projects, filter, search]);
   async function cancel(project: Project) {
     if (!signedIn || !apiBase) { setError('Sign in to update a live project.'); return; }
     if (!window.confirm(`Cancel ${project.name}? Its tasks and history will be kept.`)) return;

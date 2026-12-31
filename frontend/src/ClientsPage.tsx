@@ -29,8 +29,8 @@ export default function ClientsPage({ apiBase, signedIn, role = 'company_admin',
 
   useEffect(() => { void loadClients(); }, [apiBase, signedIn]);
 
-  const visible = useMemo(() => clients.filter((client) =>
-    (status === 'all' || client.status === status) && `${client.name} ${client.contactName} ${client.email ?? ''}`.toLowerCase().includes(search.toLowerCase())), [clients, search, status]);
+  const visible = useMemo(() => (clients.filter((client) =>
+    (status === 'all' || client.status === status) && `${client.name} ${client.contactName} ${client.email ?? ''}`.toLowerCase().includes(search.toLowerCase()))).slice().sort((a, b) => a.id - b.id), [clients, search, status]);
 
   async function archive(client: Client) {
     if (!signedIn || !apiBase) { setError('Sign in and connect the API to archive a client.'); return; }

@@ -53,7 +53,7 @@ router.get('/', async (req, res, next) => {
     if (search) { filters.push('(c.name LIKE ? OR c.contact_name LIKE ? OR c.email LIKE ?)'); values.push(`%${search}%`, `%${search}%`, `%${search}%`); }
     if (status) { filters.push('c.status = ?'); values.push(status); }
     const [rows] = await pool.execute<RowDataPacket[]>(
-      `SELECT c.id, c.name, c.contact_name AS contactName, c.email, c.phone, c.address, c.status, c.created_at AS createdAt, COUNT(p.id) AS projectCount FROM clients c LEFT JOIN projects p ON p.client_id = c.id WHERE ${filters.join(' AND ')} GROUP BY c.id ORDER BY c.updated_at DESC LIMIT 250`,
+      `SELECT c.id, c.name, c.contact_name AS contactName, c.email, c.phone, c.address, c.status, c.created_at AS createdAt, COUNT(p.id) AS projectCount FROM clients c LEFT JOIN projects p ON p.client_id = c.id WHERE ${filters.join(' AND ')} GROUP BY c.id ORDER BY c.id ASC LIMIT 500`,
       values,
     );
     return res.json({ data: rows });

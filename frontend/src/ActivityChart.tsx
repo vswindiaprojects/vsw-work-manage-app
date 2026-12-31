@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type CSSProperties } from 'react';
 
 type Point = { month: string; projects: number; tasks: number };
 type Mode = 'line' | 'bars' | 'bounce';
@@ -41,7 +41,7 @@ function sampleCurve(xs: number[], ys: number[]): [number, number][] {
 }
 
 function partialPath(pts: [number, number][], endX: number): string {
-  if (!pts.length || endX < pts[0][0]) return '';
+  if (!pts.length || endX < pts[0][0] - 0.01) return '';
   const seg: string[] = [];
   for (const [x, y] of pts) {
     if (x <= endX + 0.01) seg.push(`${x.toFixed(1)} ${y.toFixed(1)}`);
@@ -65,24 +65,51 @@ const fullPath = (pts: [number, number][]) => (pts.length ? 'M' + pts.map(([x, y
 export default function ActivityChart({ data, connected = false }: { data: Point[]; connected?: boolean }) {
   const [mode, setMode] = useState<Mode>('line');
   const [runId, setRunId] = useState(0);
-  const [t, setT] = useState(0);
+  const [t, setT] = useState(1);
 
   useEffect(() => {
-    if (!connected || !data.length) return;
-    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    if (reduce) { setT(1); return; }
-    let raf = 0;
-    let start: number | undefined;
-    const duration = mode === 'line' ? 4200 : 3000;
-    setT(0);
-    const step = (now: number) => {
-      if (start === undefined) start = now;
-      const progress = Math.min(1, (now - start) / duration);
-      setT(progress);
-      if (progress < 1) raf = requestAnimationFrame(step);
+    if (!connected || !data.length || typeof window === 'undefined') return;
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      setT(1);
+      return;
+    }
+    const duration = mode === 'line' ? 3600 : 2600;
+    let finished = false;
+    const finish = () => {
+      finished = true;
+      setT(1);
     };
-    raf = requestAnimationFrame(step);
-    return () => cancelAnimationFrame(raf);
+    const onVisibility = () => {
+      if (document.hidden) finish();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+
+    // If tab is hidden or user has already interacted, do not leave a blank frame.
+    if (document.hidden) {
+      setT(1);
+      return () => document.removeEventListener('visibilitychange', onVisibility);
+    }
+
+    setT(0);
+    const start = Date.now();
+    const timer = window.setInterval(() => {
+      if (finished) return;
+      const p = Math.min(1, (Date.now() - start) / duration);
+      if (p >= 1) {
+        window.clearInterval(timer);
+        finish();
+      } else {
+        setT(p);
+      }
+    }, 30);
+    const guard = window.setTimeout(finish, duration + 150);
+
+    return () => {
+      finished = true;
+      window.clearInterval(timer);
+      window.clearTimeout(guard);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
   }, [mode, runId, data, connected]);
 
   const geom = useMemo(() => {
@@ -135,7 +162,7 @@ export default function ActivityChart({ data, connected = false }: { data: Point
 
   const countE = mode === 'bars' ? easeOutCubic(t) : easeInOutCubic(t);
   const labelEvery = n > 16 ? 3 : 1;
-  const btnStyle = (active: boolean): React.CSSProperties => ({
+  const btnStyle = (active: boolean): CSSProperties => ({
     font: 'inherit', fontSize: 12, background: '#fff', color: active ? '#5b50e8' : '#1c2033',
     border: `1px solid ${active ? '#5b50e8' : '#e8eaf2'}`, borderRadius: 8, padding: '5px 11px', cursor: 'pointer',
     fontWeight: active ? 600 : 500,
@@ -176,7 +203,7 @@ export default function ActivityChart({ data, connected = false }: { data: Point
         {mode === 'bars' ? (
           <g>
             {data.map((d, i) => {
-              const k = Math.max(0, Math.min(1, (t - i * (mode === 'bars' && n > 16 ? 0.02 : 0.045)) / 0.45));
+              const k = Math.max(0, Math.min(1, (t - i * (n > 16 ? 0.02 : 0.045)) / 0.45));
               const grow = easeOutCubic(k);
               const hp = d.projects > 0 ? Math.max(3, (d.projects / topVal) * (BASE - TOP) * grow) : 0;
               const ht = d.tasks > 0 ? Math.max(3, (d.tasks / topVal) * (BASE - TOP) * grow) : 0;

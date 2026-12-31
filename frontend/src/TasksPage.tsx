@@ -10,7 +10,7 @@ export default function TasksPage({ apiBase, signedIn, role = '', employeeMode =
   const canCreate = !employeeMode && ['company_admin', 'project_manager', 'team_leader'].includes(role);
   const canRecur = role === 'company_admin';
   const [tasks, setTasks] = useState<Task[]>([]); const [projects, setProjects] = useState<ProjectOption[]>([]); const [employees, setEmployees] = useState<EmployeeOption[]>([]);
-  const [search, setSearch] = useState(''); const [filter, setFilter] = useState('open'); const [creating, setCreating] = useState(false); const [loading, setLoading] = useState(false); const [error, setError] = useState(''); const [notice, setNotice] = useState('');
+  const [search, setSearch] = useState(''); const [filter, setFilter] = useState('all'); const [creating, setCreating] = useState(false); const [loading, setLoading] = useState(false); const [error, setError] = useState(''); const [notice, setNotice] = useState('');
   const [discussionTask,setDiscussionTask]=useState<Task|null>(null);
   const [recurrenceTask,setRecurrenceTask]=useState<Task|null>(null);
   async function load() {
@@ -41,7 +41,7 @@ export default function TasksPage({ apiBase, signedIn, role = '', employeeMode =
     catch (caught) { setError(caught instanceof Error ? caught.message : 'Could not load tasks.'); } finally { setLoading(false); }
   }
   useEffect(() => { void load(); }, [apiBase, signedIn]);
-  const visible = useMemo(() => tasks.filter((task) => (filter === 'all' || (filter === 'open' ? !['completed', 'cancelled'].includes(task.status) : task.status === filter)) && `${task.title} ${task.projectName} ${task.assigneeNames}`.toLowerCase().includes(search.toLowerCase())), [tasks, filter, search]);
+  const visible = useMemo(() => (tasks.filter((task) => (filter === 'all' || (filter === 'open' ? !['completed', 'cancelled'].includes(task.status) : task.status === filter)) && `${task.title} ${task.projectName} ${task.assigneeNames}`.toLowerCase().includes(search.toLowerCase()))).slice().sort((a, b) => a.id - b.id), [tasks, filter, search]);
   async function changeStatus(task: Task, status: Task['status']) {
     if (!apiBase || !signedIn) { setError('Sign in to update live task status.'); return; }
     try { const response = await fetch(`${apiBase}/api/tasks/${task.id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${localStorage.getItem('worksphere_access_token') ?? ''}` }, body: JSON.stringify({ status }) }); const result = await response.json(); if (!response.ok) throw new Error(result.error ?? 'Could not update task.'); setTasks((current) => current.map((item) => item.id === task.id ? { ...item, status } : item)); setNotice('Task status updated.'); }
