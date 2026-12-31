@@ -62,7 +62,7 @@ function partialPath(pts: [number, number][], endX: number): string {
 
 const fullPath = (pts: [number, number][]) => (pts.length ? 'M' + pts.map(([x, y]) => `${x.toFixed(1)} ${y.toFixed(1)}`).join(' L') : '');
 
-export default function ActivityChart({ data, connected = false }: { data: Point[]; connected?: boolean }) {
+export default function ActivityChart({ data, connected = false, cumulative = false }: { data: Point[]; connected?: boolean; cumulative?: boolean }) {
   const [mode, setMode] = useState<Mode>('line');
   const [runId, setRunId] = useState(0);
   const [t, setT] = useState(1);
@@ -123,10 +123,10 @@ export default function ActivityChart({ data, connected = false }: { data: Point
     const py = data.map((d) => Y(d.projects));
     const ty = data.map((d) => Y(d.tasks));
     const SP = sampleCurve(xs, py), ST = sampleCurve(xs, ty);
-    const totalP = data.reduce((s, d) => s + d.projects, 0);
-    const totalT = data.reduce((s, d) => s + d.tasks, 0);
+    const totalP = cumulative ? (data[n - 1]?.projects ?? 0) : data.reduce((s, d) => s + d.projects, 0);
+    const totalT = cumulative ? (data[n - 1]?.tasks ?? 0) : data.reduce((s, d) => s + d.tasks, 0);
     return { n, step, topVal, X, Y, SP, ST, totalP, totalT };
-  }, [data]);
+  }, [data, cumulative]);
 
   if (!connected) {
     return (
@@ -161,7 +161,7 @@ export default function ActivityChart({ data, connected = false }: { data: Point
   }
 
   const countE = mode === 'bars' ? easeOutCubic(t) : easeInOutCubic(t);
-  const labelEvery = n > 16 ? 3 : 1;
+  const labelEvery = n > 40 ? Math.ceil(n / 10) : n > 16 ? 3 : 1;
   const btnStyle = (active: boolean): CSSProperties => ({
     font: 'inherit', fontSize: 12, background: '#fff', color: active ? '#5b50e8' : '#1c2033',
     border: `1px solid ${active ? '#5b50e8' : '#e8eaf2'}`, borderRadius: 8, padding: '5px 11px', cursor: 'pointer',

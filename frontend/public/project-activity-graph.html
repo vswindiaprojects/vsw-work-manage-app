@@ -1,0 +1,223 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Project activity</title>
+<meta name="description" content="An animated line chart of live projects and tasks completed across the workspace, sorted ascending.">
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#f7f8fc;--card:#fff;--ink:#1c2033;--mute:#8d93a5;--grid:#eef0f5;--p:#5b50e8;--t:#3b82f6;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);color-scheme:light}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#10121a;--card:#181b26;--ink:#eef0f7;--mute:#989eb3;--grid:#272b39;--p:#8b82ff;--t:#63a4ff;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#10121a;--card:#181b26;--ink:#eef0f7;--mute:#989eb3;--grid:#272b39;--p:#8b82ff;--t:#63a4ff;color-scheme:dark}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:'DM Sans',system-ui,sans-serif;padding:24px 16px}
+.card{max-width:860px;margin:auto;background:var(--card);border:1px solid var(--grid);border-radius:14px;padding:20px}
+button[aria-pressed="true"]{border-color:var(--p);color:var(--p)}
+.top{flex-wrap:wrap;display:flex;justify-content:space-between;gap:12px;align-items:start}
+h1{font-size:18px;margin:0}p{margin:4px 0 0;color:var(--mute);font-size:13px}
+button,select{font:inherit;font-size:13px;background:var(--card);color:var(--ink);border:1px solid var(--grid);border-radius:8px;padding:8px 14px;cursor:pointer}
+select{padding:7px 10px}
+.legend{display:flex;gap:20px;margin:16px 0 8px;font-size:13px;color:var(--mute);flex-wrap:wrap}
+.legend b{color:var(--ink);font-variant-numeric:tabular-nums}
+i{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px}
+.wrap{overflow-x:auto}svg{display:block;width:100%;min-width:540px}
+text{fill:var(--mute);font-size:12px}
+.status{margin-top:12px;font-size:12px;color:var(--mute);display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.status a{color:var(--p);text-decoration:none;font-weight:600}
+.err{display:grid;place-items:center;min-height:140px;text-align:center;color:var(--mute);font-size:13px;line-height:1.6}
+</style>
+</head>
+<body>
+<div class="card">
+  <div class="top">
+    <div><h1>Project activity</h1><p>Tasks completed across your workspace · live database</p></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+      <select id="view" aria-label="Data view">
+        <option value="cumulative">By project (ascending)</option>
+        <option value="year">This year</option>
+        <option value="month">This month (daily)</option>
+      </select>
+      <button data-m="line">Line</button> <button data-m="bars">Bars</button> <button data-m="bounce">Bounce</button> <button id="replay">Replay</button>
+    </div>
+  </div>
+  <div class="legend"><span><i style="background:var(--p)"></i>Projects <b id="np">0</b></span><span><i style="background:var(--t)"></i>Tasks completed <b id="nt">0</b></span></div>
+  <div class="wrap"><svg id="chart" viewBox="0 0 740 180" role="img" aria-label="Live project and task activity"></svg></div>
+  <div class="status"><span id="status">Loading live workspace data…</span><a href="/admin">← Back to WorkSphere</a></div>
+</div>
+<script>
+(function(){
+const API_BASE=(new URLSearchParams(location.search).get('api')||localStorage.getItem('worksphere_api_base')||'https://worksphere-api-ihe6.onrender.com').replace(/\/$/,'');
+const svg=document.getElementById('chart');
+const np=document.getElementById('np'),nt=document.getElementById('nt'),statusEl=document.getElementById('status');
+const X_MAX=682,X0=46,Y_BASE=146,Y_TOP=10;
+let projects=[],tasks=[],labels=[],SP=[],ST=[],dots=[],bars=null,lp,lt,area,totalP=0,totalT=0;
+let rafId=null,sup=null,mode='line',view='cumulative',allViews=null;
+
+const easeInOut=t=>t<.5?4*t*t*t:1-Math.pow(-2*t+2,3)/2;
+const easeOut=t=>1-Math.pow(1-t,3);
+const bounceE=t=>t<1?1-Math.pow(2,-7*t)*Math.cos(t*16):1;
+
+function setup(){
+  const n=labels.length;
+  const max=Math.max(4,...projects,...tasks);
+  const top=Math.ceil(max/4)*4;
+  const X=i=>n<=1?X0+X_MAX/2:X0+X_MAX*(i/(n-1));
+  const Y=v=>Y_BASE-(v/top)*(Y_BASE-Y_TOP);
+  const sample=(d)=>{
+    const out=[[X(0),Y(d[0])]];
+    for(let i=1;i<n;i++){
+      const a=d[i-1],v=d[i],x0=X(i-1),x1=X(i),dx=x1-x0;
+      const px=[x0,x0+dx*.45,x0+dx*.65,x1];
+      const py=[Y(a),Y(a),Y(a+(v-a)*.35),Y(v)];
+      for(let k=1;k<=24;k++){
+        const t=k/24,u=1-t,w=[u*u*u,3*u*u*t,3*u*t*t,t*t*t];
+        out.push([w.reduce((s,c,j)=>s+c*px[j],0),w.reduce((s,c,j)=>s+c*py[j],0)]);
+      }
+    }
+    return out;
+  };
+  SP=sample(projects);ST=sample(tasks);
+  const last=projects.length-1;
+  totalP=view==='cumulative'?(projects[last]||0):projects.reduce((a,b)=>a+b,0);
+  totalT=view==='cumulative'?(tasks[last]||0):tasks.reduce((a,b)=>a+b,0);
+
+  let h='';
+  for(let k=0;k<5;k++){
+    const v=top*k/4,y=Y(v);
+    h+=`<line x1="40" x2="734" y1="${y}" y2="${y}" stroke="var(--grid)"/><text x="30" y="${y+4}" text-anchor="end">${Math.round(v)}</text>`;
+  }
+  const step=n>40?Math.ceil(n/10):n>16?3:1;
+  labels.forEach((m,i)=>{ if(i%step===0||i===n-1) h+=`<text x="${X(i)}" y="172" text-anchor="middle">${m}</text>`; });
+  h+=`<path id="area" fill="url(#taskFill)" fill-opacity=".16"/><path id="lp" fill="none" style="stroke:var(--p)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/><path id="lt" fill="none" style="stroke:var(--t)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>`;
+  h+=`<defs><linearGradient id="taskFill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#3b82f6" stop-opacity=".18"/><stop offset="100%" stop-color="#3b82f6" stop-opacity=".02"/></linearGradient></defs>`;
+  [[projects,'--p'],[tasks,'--t']].forEach(([d,c])=>d.forEach((v,i)=>{
+    h+=`<circle data-x="${X(i)}" cx="${X(i)}" cy="${Y(v)}" r="0" fill="var(--card)" stroke="var(${c})" stroke-width="2" style="transition:r .3s cubic-bezier(.3,2,.5,1)"><title>${labels[i]}: ${c==='--p'?v:'tasks '+v}</title></circle>`;
+  }));
+  h+=`<g id="bars"></g>`;
+  svg.innerHTML=h;
+  area=svg.querySelector('#area');lp=svg.querySelector('#lp');lt=svg.querySelector('#lt');
+  bars=svg.querySelector('#bars');
+  dots=[...svg.querySelectorAll('circle')];
+  svg.dataset.X=JSON.stringify(labels.map((_,i)=>X(i)));
+  svg.dataset.n=String(n);
+  svg._X=X;svg._Y=Y;
+}
+
+const line=(pts,x)=>'M'+pts.filter(p=>p[0]<=x+.01).map(p=>p[0].toFixed(1)+' '+p[1].toFixed(1)).join(' L');
+
+function renderMode(t){
+  const n=labels.length,X=svg._X;
+  if(mode==='bars'){
+    lp.setAttribute('d','');lt.setAttribute('d','');area.setAttribute('d','');
+    dots.forEach(c=>c.setAttribute('r',0));
+    const slot=n>1?X_MAX/(n-1):30,bw=Math.max(2.5,Math.min(13,slot*.34));
+    const stagger=n>16?(n>40?0.008:0.02):0.045;
+    let b='';
+    [projects,tasks].forEach((d,s)=>d.forEach((v,i)=>{
+      if(!v)return;
+      const k=Math.max(0,Math.min(1,(t-i*stagger)/.45));
+      const H=Math.max(3,v/Math.max(4,...projects,...tasks)*136)*(1-Math.pow(1-k,3));
+      const x=X(i)-(s?-1:bw+1);
+      b+=`<rect x="${x}" y="${Y_BASE-H}" width="${bw}" height="${H}" rx="2" style="fill:var(${s?'--t':'--p'})"><title>${labels[i]}: ${v}</title></rect>`;
+    }));
+    bars.innerHTML=b;
+  }else if(mode==='bounce'){
+    const e=bounceE(t),sy=y=>Y_BASE-(Y_BASE-y)*e;
+    const mapPts=pts=>pts.map(p=>[p[0],sy(p[1])]);
+    const P=mapPts(SP),T=mapPts(ST);
+    lp.setAttribute('d',line(P,X_MAX));lt.setAttribute('d',line(T,X_MAX));
+    area.setAttribute('d',line(T,X_MAX)+` L${X(n-1)} ${Y_BASE} L${X0} ${Y_BASE}Z`);
+    const half=n;
+    dots.forEach((c,j)=>{const v=(j<half?projects:tasks)[j%half];c.setAttribute('r',e>.05?3.5:0);c.setAttribute('cy',sy(Y(v)));});
+  }else{
+    const p=easeInOut(t),x=X0+X_MAX*p;
+    lp.setAttribute('d',line(SP,x));lt.setAttribute('d',line(ST,x));
+    area.setAttribute('d',line(ST,x)+` L${x} ${Y_BASE} L${X0} ${Y_BASE}Z`);
+    dots.forEach(c=>{ if(+c.dataset.x<=x+.01) c.setAttribute('r',3.5); });
+  }
+  const ce=mode==='bars'||mode==='bounce'?easeOut(t):easeInOut(t);
+  np.textContent=Math.round(totalP*ce);
+  nt.textContent=Math.round(totalT*ce);
+}
+
+function finish(){
+  if(sup){clearTimeout(sup);sup=null;}
+  if(rafId){clearInterval(rafId);rafId=null;}
+  renderMode(1);
+}
+
+function play(){
+  if(!labels.length)return;
+  if(sup){clearTimeout(sup);sup=null;}
+  if(rafId){clearInterval(rafId);rafId=null;}
+  const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const duration=reduce?0:(mode==='line'?4200:3000);
+  dots.forEach(c=>{c.setAttribute('r',0);});
+  bars.innerHTML='';
+  if(duration===0||document.hidden){finish();return;}
+  renderMode(0);
+  const start=Date.now();
+  rafId=setInterval(()=>{
+    const t=Math.min(1,(Date.now()-start)/duration);
+    if(t>=1){finish();return;}
+    renderMode(t);
+  },30);
+  sup=setTimeout(finish,duration+150);
+}
+
+function setViewData(){
+  const rows=allViews[view]||[];
+  labels=rows.map(r=>String(r.month));
+  projects=rows.map(r=>Number(r.projects)||0);
+  tasks=rows.map(r=>Number(r.tasks)||0);
+  setup();
+}
+
+function applyView(){
+  if(!allViews)return;
+  setViewData();
+  statusEl.textContent=`Live data · ${totalP} projects · ${totalT} completed tasks`;
+  play();
+}
+
+document.querySelectorAll('[data-m]').forEach(b=>b.onclick=()=>{mode=b.dataset.m;document.querySelectorAll('[data-m]').forEach(x=>x.setAttribute('aria-pressed',x===b));play();});
+document.getElementById('replay').onclick=play;
+document.getElementById('view').onchange=e=>{view=e.target.value;applyView();};
+document.querySelectorAll('[data-m]').forEach(x=>x.setAttribute('aria-pressed',x.dataset.m===mode));
+document.addEventListener('visibilitychange',()=>{ if(document.hidden) finish(); });
+
+async function load(token){
+  const res=await fetch(`${API_BASE}/api/dashboard/summary`,{headers:{Authorization:`Bearer ${token}`},credentials:'include'});
+  if(res.status===401){
+    const rr=await fetch(`${API_BASE}/api/auth/refresh`,{method:'POST',credentials:'include'});
+    if(rr.ok){const body=await rr.json();const nt2=body.data.accessToken;localStorage.setItem('worksphere_access_token',nt2);return load(nt2);}
+    throw new Error('signin');
+  }
+  if(!res.ok) throw new Error('api '+res.status);
+  return res.json();
+}
+
+(async()=>{
+  try{
+    let token=localStorage.getItem('worksphere_access_token');
+    if(!token){
+      const rr=await fetch(`${API_BASE}/api/auth/refresh`,{method:'POST',credentials:'include'});
+      if(rr.ok){const body=await rr.json();token=body.data.accessToken;localStorage.setItem('worksphere_access_token',token);localStorage.setItem('worksphere_user',JSON.stringify(body.data.user));}
+    }
+    if(!token) throw new Error('signin');
+    const body=await load(token);
+    const d=body.data||{};
+    allViews={cumulative:d.projectCumulative||[],year:d.projectTrend||[],month:d.dailyTrend||[]};
+    if(!allViews.cumulative.length&&!allViews.year.length) throw new Error('nodata');
+    view=document.getElementById('view').value;
+    applyView();
+  }catch(err){
+    const signin=String(err.message).includes('signin');
+    svg.innerHTML=`<text x="370" y="80" text-anchor="middle" style="font-size:13px;fill:var(--mute)">${signin?'Sign in at /admin to load live project activity.':'Live data could not be loaded: '+err.message}</text>`;
+    statusEl.textContent=signin?'Login required (same browser session as /admin)':'Live API unavailable — retry';
+  }
+})();
+})();
+</script>
+</body>
+</html>

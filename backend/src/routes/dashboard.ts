@@ -45,7 +45,7 @@ router.get('/summary', authenticate, async (req, res, next) => {
     const today = localDate(new Date(), timezone);
     const weekStart = weekStartDate(today);
     const params = allCompanies ? [] : [req.user!.companyId!];
-    const [clients, employees, projects, tasks, overdue, present, projectTrend, taskTrend, dayProjectTrend, dayTaskTrend, recentTasks, workload] = await Promise.all([
+    const [clients, employees, projects, tasks, overdue, present, projectTrend, taskTrend, dayProjectTrend, dayTaskTrend, projectRows, recentTasks, workload] = await Promise.all([
       pool.execute<RowDataPacket[]>(`SELECT COUNT(*) AS total FROM clients WHERE ${allCompanies ? '1=1' : 'company_id = ?'} AND status = 'active'`, params),
       pool.execute<RowDataPacket[]>(`SELECT COUNT(*) AS total FROM employees WHERE ${allCompanies ? '1=1' : 'company_id = ?'} AND employment_status = 'active'`, params),
       pool.execute<RowDataPacket[]>(`SELECT COUNT(*) AS total FROM projects WHERE ${allCompanies ? '1=1' : 'company_id = ?'} AND status = 'active'`, params),
@@ -56,6 +56,7 @@ router.get('/summary', authenticate, async (req, res, next) => {
       pool.execute<RowDataPacket[]>(`SELECT DATE_FORMAT(completed_at, '%Y-%m') AS month_key, COUNT(*) AS total FROM tasks WHERE ${allCompanies ? '1=1' : 'company_id = ?'} AND completed_at IS NOT NULL AND completed_at >= DATE_SUB(CURDATE(), INTERVAL 11 MONTH) GROUP BY month_key ORDER BY month_key`, params),
       pool.execute<RowDataPacket[]>(`SELECT DATE_FORMAT(created_at, '%d') AS day_key, COUNT(*) AS total FROM projects WHERE ${allCompanies ? '1=1' : 'company_id = ?'} AND created_at >= DATE_FORMAT(CURDATE(), '%Y-%m-01') GROUP BY day_key`, params),
       pool.execute<RowDataPacket[]>(`SELECT DATE_FORMAT(completed_at, '%d') AS day_key, COUNT(*) AS total FROM tasks WHERE ${allCompanies ? '1=1' : 'company_id = ?'} AND completed_at IS NOT NULL AND completed_at >= DATE_FORMAT(CURDATE(), '%Y-%m-01') GROUP BY day_key`, params),
+      pool.execute<RowDataPacket[]>(`SELECT p.id, p.project_code, COALESCE(SUM(t.status='completed'),0) AS done_tasks FROM projects p LEFT JOIN tasks t ON t.project_id=p.id AND t.company_id=p.company_id WHERE ${allCompanies ? '1=1' : 'p.company_id = ?'} GROUP BY p.id, p.project_code, p.name ORDER BY p.project_code IS NULL, p.project_code ASC, p.id ASC`, params),
       pool.execute<RowDataPacket[]>(`SELECT t.id, t.title, t.status, t.priority, t.due_date, p.name AS project_name, u.full_name AS assignee_name FROM tasks t JOIN projects p ON p.id=t.project_id LEFT JOIN (SELECT task_id, MIN(employee_id) AS employee_id FROM task_assignees GROUP BY task_id) ta ON ta.task_id=t.id LEFT JOIN employees e ON e.id=ta.employee_id LEFT JOIN users u ON u.id=e.user_id WHERE ${allCompanies ? '1=1' : 't.company_id = ?'} AND t.status NOT IN ('completed','cancelled') ORDER BY t.id ASC LIMIT 8`, params),
       pool.execute<RowDataPacket[]>(`SELECT e.id, u.full_name, e.designation, COUNT(t.id) AS task_count, SUM(t.status='completed') AS completed_count FROM employees e JOIN users u ON u.id=e.user_id LEFT JOIN task_assignees ta ON ta.employee_id=e.id AND ta.assigned_at >= ? LEFT JOIN tasks t ON t.id=ta.task_id AND t.company_id=e.company_id AND t.status NOT IN ('cancelled') WHERE ${allCompanies ? '1=1' : 'e.company_id = ?'} AND e.employment_status='active' GROUP BY e.id, u.full_name, e.designation ORDER BY task_count DESC LIMIT 5`, allCompanies ? [weekStart] : [weekStart, req.user!.companyId!]),
     ]);
@@ -85,6 +86,12 @@ router.get('/summary', authenticate, async (req, res, next) => {
       const day = String(i + 1);
       return { month: day, projects: dayProjMap.get(day) ?? 0, tasks: dayTaskMap.get(day) ?? 0 };
     });
+    let runningProjects = 0, runningTasks = 0;
+    const projectCumulative = (projectRows[0] as RowDataPacket[]).map((row) => {
+      runningProjects += 1;
+      runningTasks += number(row.done_tasks);
+      return { month: String(row.project_code ?? `P-${row.id}`), projects: runningProjects, tasks: runningTasks };
+    });
     const taskRows = recentTasks[0] as RowDataPacket[];
     const workloadRows = workload[0] as RowDataPacket[];
     const initial = (name: string) => name.split(/\s+/).slice(0, 2).map((part) => part[0] ?? '').join('').toUpperCase();
@@ -94,6 +101,7 @@ router.get('/summary', authenticate, async (req, res, next) => {
       attendanceRate: activeEmployees ? Math.round((presentToday / activeEmployees) * 100) : 0,
       projectTrend: fullYearTrend,
       dailyTrend,
+      projectCumulative,
       tasks: taskRows.map((row, index) => ({ id: number(row.id), title: row.title, project: row.project_name, assignee: row.assignee_name ?? 'Unassigned', initials: initial(row.assignee_name ?? 'Unassigned'), color: palette[index % palette.length], due: date(row.due_date) || 'No date', priority: row.priority[0].toUpperCase() + row.priority.slice(1), status: label(row.status) })),
       workload: workloadRows.map((row, index) => ({ name: row.full_name, initials: initial(row.full_name), role: row.designation || 'Team member', done: number(row.completed_count), total: Math.max(1, number(row.task_count)), color: palette[index % palette.length] })),
     } });

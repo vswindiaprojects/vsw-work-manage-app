@@ -40,6 +40,7 @@ type Summary = {
   overdueTasks: number; presentToday: number; attendanceRate: number;
   projectTrend: { month: string; projects: number; tasks: number }[];
   dailyTrend: { month: string; projects: number; tasks: number }[];
+  projectCumulative: { month: string; projects: number; tasks: number }[];
   tasks: { id: number; title: string; project: string; assignee: string; initials: string; color: string; due: string; priority: string; status: string }[];
   workload: { name: string; initials: string; role: string; done: number; total: number; color: string }[];
 };
@@ -79,7 +80,7 @@ const nav = [
 
 const emptySummary: Summary = {
   clients: 0, employees: 0, activeProjects: 0, pendingTasks: 0, overdueTasks: 0,
-  presentToday: 0, attendanceRate: 0, projectTrend: [], dailyTrend: [], tasks: [], workload: [],
+  presentToday: 0, attendanceRate: 0, projectTrend: [], dailyTrend: [], projectCumulative: [], tasks: [], workload: [],
 };
 
 const formatDate = new Intl.DateTimeFormat('en', { weekday: 'long', month: 'long', day: 'numeric' });
@@ -92,7 +93,7 @@ function App({ portal }: { portal?: 'admin' | 'super-admin' }) {
   const [portalData, setPortalData] = useState<any>(null);
   const [connected, setConnected] = useState(false);
   const [summaryLoaded, setSummaryLoaded] = useState(false);
-  const [trendRange, setTrendRange] = useState<'year' | 'month'>('year');
+  const [trendRange, setTrendRange] = useState<'year' | 'month' | 'projects'>('projects');
   const [user, setUser] = useState<AppUser | null>(() => { try { return JSON.parse(localStorage.getItem('worksphere_user') ?? 'null') as AppUser | null; } catch { return null; } });
   const [search, setSearch] = useState('');
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -159,8 +160,14 @@ function App({ portal }: { portal?: 'admin' | 'super-admin' }) {
         if (!response.ok) throw new Error('Portal session unavailable');
         const body = await response.json(); setPortalData(body.data); setActive((current) => (Array.isArray(body.data.navigation) && body.data.navigation.includes(current)) ? current : body.data.title); setSummary(emptySummary); setSummaryLoaded(false);
         if (user?.role === 'company_admin') {
-          const dashboard = await fetch(`${apiBase}/api/dashboard/summary`, { headers: { Authorization: `Bearer ${token()}` } });
-          if (dashboard.ok) { const result = await dashboard.json(); setSummary(result.data); setSummaryLoaded(true); }
+          let loaded = false;
+          for (let attempt = 0; attempt < 3 && !loaded; attempt++) {
+            try {
+              const dashboard = await fetch(`${apiBase}/api/dashboard/summary`, { headers: { Authorization: `Bearer ${token()}` } });
+              if (dashboard.ok) { const result = await dashboard.json(); setSummary(result.data); setSummaryLoaded(true); loaded = true; }
+            } catch { /* retry cold start */ }
+            if (!loaded && attempt < 2) await new Promise((resolve) => setTimeout(resolve, 1500));
+          }
         } else setSummaryLoaded(true);
         setConnected(true);
       })
@@ -290,16 +297,18 @@ function App({ portal }: { portal?: 'admin' | 'super-admin' }) {
 
           {portalData && active === portalData.title ? <PortalHome data={portalData} /> : active === 'Overview' ? <>
           {summaryLoaded ? <>
+
+
+          <section className="dashboard-grid"><article className="panel progress-panel"><div className="panel-heading"><div><h2>Project activity</h2><p>Tasks completed across your workspace</p></div><div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}><select className="select-button" aria-label="Project activity range" value={trendRange} onChange={(e) => setTrendRange(e.target.value as 'year' | 'month' | 'projects')} style={{ cursor: 'pointer', paddingRight: 10 }}><option value="projects">By project (ascending)</option><option value="year">This year</option><option value="month">This month (daily)</option></select><a href="/project-activity-graph.html" style={{ fontSize: 11, color: '#5b50e8', textDecoration: 'none', fontWeight: 600 }}>Full page ?</a></div></div><div className="chart-wrap" style={{ height: 'auto', margin: '0' }}><Suspense fallback={<div className="chart-loading">Loading chart…</div>}><ActivityChart data={trendRange === 'projects' ? summary.projectCumulative : trendRange === 'year' ? summary.projectTrend : summary.dailyTrend} connected={connected} cumulative={trendRange === 'projects'} /></Suspense></div></article>
+
+            <article className="panel attendance-panel"><div className="panel-heading"><div><h2>Today’s attendance</h2><p>Employee check-in overview</p></div><button className="more-button" aria-label="More attendance options"><MoreHorizontal size={19} /></button></div><div className="attendance-total"><div className="attendance-ring"><div><strong>{summary.attendanceRate}%</strong><small>attendance</small></div></div><div className="attendance-count"><span><i className="legend-dot indigo-dot" />Present <strong>{summary.presentToday}</strong></span><span><i className="legend-dot gray-dot" />Not checked in <strong>{Math.max(0, summary.employees - summary.presentToday)}</strong></span></div></div><div className="attendance-foot"><span><Clock3 size={15} />Live attendance records</span><button onClick={() => setActive('Attendance')}>View attendance <ChevronRight size={14} /></button></div></article>
+          </section>
+
           <section className="stats-grid">
             <StatCard icon={<BriefcaseBusiness size={17} />} label="Total clients" value={summary.clients} foot="Live workspace records" tone="lavender" />
             <StatCard icon={<Users size={17} />} label="Team members" value={summary.employees} foot="Live workspace records" tone="blue-tint" />
             <StatCard icon={<FolderKanban size={17} />} label="Active projects" value={summary.activeProjects} foot="Live workspace records" tone="mint" />
             <StatCard icon={<CircleCheck size={17} />} label="Tasks to complete" value={summary.pendingTasks} foot={`${summary.overdueTasks} overdue`} tone="peach-tint" />
-          </section>
-
-          <section className="dashboard-grid"><article className="panel progress-panel"><div className="panel-heading"><div><h2>Project activity</h2><p>Tasks completed across your workspace</p></div><select className="select-button" aria-label="Project activity range" value={trendRange} onChange={(e) => setTrendRange(e.target.value as 'year' | 'month')} style={{ cursor: 'pointer', paddingRight: 10 }}><option value="year">This year</option><option value="month">This month (daily)</option></select></div><div className="chart-wrap" style={{ height: 'auto', margin: '0' }}><Suspense fallback={<div className="chart-loading">Loading chart…</div>}><ActivityChart data={trendRange === 'year' ? summary.projectTrend : summary.dailyTrend} connected={connected} /></Suspense></div></article>
-
-            <article className="panel attendance-panel"><div className="panel-heading"><div><h2>Today’s attendance</h2><p>Employee check-in overview</p></div><button className="more-button" aria-label="More attendance options"><MoreHorizontal size={19} /></button></div><div className="attendance-total"><div className="attendance-ring"><div><strong>{summary.attendanceRate}%</strong><small>attendance</small></div></div><div className="attendance-count"><span><i className="legend-dot indigo-dot" />Present <strong>{summary.presentToday}</strong></span><span><i className="legend-dot gray-dot" />Not checked in <strong>{Math.max(0, summary.employees - summary.presentToday)}</strong></span></div></div><div className="attendance-foot"><span><Clock3 size={15} />Live attendance records</span><button onClick={() => setActive('Attendance')}>View attendance <ChevronRight size={14} /></button></div></article>
           </section>
 
           <section className="lower-grid"><article className="panel task-panel"><div className="panel-heading task-heading"><div><h2>Tasks that need attention</h2><p>Your team’s latest tasks and updates</p></div><div className="task-controls"><button className="select-button">All projects <ChevronDown size={14} /></button><button className="text-action" onClick={() => setActive('My tasks')}>View all <ChevronRight size={14} /></button></div></div><div className="task-table-wrap"><table className="task-table"><thead><tr><th>Task</th><th>Assignee</th><th>Due date</th><th>Priority</th><th>Status</th><th /></tr></thead><tbody>{filteredTasks.map((task) => <tr key={task.id}><td><div className="task-name"><span className="task-check"><Check size={12} /></span><span><strong>{task.title}</strong><small>{task.project}</small></span></div></td><td><div className="assignee"><div className={`avatar avatar-${task.color}`}>{task.initials}</div>{task.assignee}</div></td><td className={task.due === 'Today' ? 'due-today' : ''}>{task.due}</td><td><span className={`priority priority-${task.priority.toLowerCase()}`}><i />{task.priority}</span></td><td><span className={`status status-${task.status.toLowerCase().replace(' ', '-')}`}>{task.status}</span></td><td><button className="row-more" aria-label="Task options"><MoreHorizontal size={17} /></button></td></tr>)}</tbody></table>{filteredTasks.length === 0 && <div className="empty-state"><Search size={19} /><strong>No tasks found</strong><span>Try another search term.</span></div>}</div></article>
