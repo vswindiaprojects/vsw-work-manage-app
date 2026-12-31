@@ -90,7 +90,7 @@ router.get('/me', async (req, res, next) => {
         }
       }
       if (role === 'team_leader') {
-        const [members] = await pool.execute<RowDataPacket[]>('SELECT e.id,u.full_name AS name,e.designation,COUNT(DISTINCT ta.task_id) AS assignedTasks,COALESCE(SUM(t.status NOT IN (\'completed\',\'cancelled\')),0) AS openTasks FROM employees e JOIN users u ON u.id=e.user_id LEFT JOIN task_assignees ta ON ta.employee_id=e.id LEFT JOIN tasks t ON t.id=ta.task_id AND t.company_id=e.company_id WHERE e.company_id=? AND e.manager_id=? AND e.employment_status <> \'inactive\' GROUP BY e.id ORDER BY u.full_name', [companyId, employeeId]);
+        const [members] = await pool.execute<RowDataPacket[]>('SELECT e.id,ANY_VALUE(u.full_name) AS name,e.designation,COUNT(DISTINCT ta.task_id) AS assignedTasks,COALESCE(SUM(t.status NOT IN (\'completed\',\'cancelled\')),0) AS openTasks FROM employees e JOIN users u ON u.id=e.user_id LEFT JOIN task_assignees ta ON ta.employee_id=e.id LEFT JOIN tasks t ON t.id=ta.task_id AND t.company_id=e.company_id WHERE e.company_id=? AND e.manager_id=? AND e.employment_status <> \'inactive\' GROUP BY e.id ORDER BY name', [companyId, employeeId]);
         data.members = members;
       }
       if (role === 'client') {

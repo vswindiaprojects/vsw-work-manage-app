@@ -33,6 +33,7 @@ import riskIssueRoutes from './routes/risksIssues.js';
 import resourceRoutes from './routes/resources.js';
 import reportRoutes from './routes/reports.js';
 import assistantRoutes from './routes/assistant.js';
+import adminControlsRoutes from './routes/adminControls.js';
 import superAdminRoutes from './routes/superAdmin.js';
 import portfolioRoutes from './routes/portfolios.js';
 import templateRoutes from './routes/templates.js';
@@ -100,6 +101,7 @@ app.use('/api/templates', templateRoutes);
 app.use('/api/collaboration', collaborationRoutes);
 app.use('/api/strategic-planning', strategicPlanningRoutes);
 app.use('/api/approvals', approvalRoutes);
+app.use('/api/admin-controls', adminControlsRoutes);
 app.use('/api', riskIssueRoutes);
 app.use((_req, res) => res.status(404).json({ error: 'Endpoint not found.' }));
 app.use((error: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {

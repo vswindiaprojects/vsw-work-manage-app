@@ -305,8 +305,20 @@ export default function EnterpriseModulesPage({ apiBase, section, onSignIn }: { 
     );
   }
 
-  if (kind === 'risks') return <RisksModule ctx={ctx} />;
-  if (kind === 'issues') return <IssuesModule ctx={ctx} />;
+  if (kind === 'risks' || kind === 'issues') return <RiskIssueSwitcher key={section} ctx={ctx} initial={kind} />;
   if (kind === 'forms') return <FormsModule ctx={ctx} />;
   return <FilesModule ctx={ctx} />;
+}
+
+function RiskIssueSwitcher({ ctx, initial }: { ctx: EnterpriseContext; initial: 'risks' | 'issues' }) {
+  const [activeKind, setActiveKind] = useState<'risks' | 'issues'>(initial);
+  return (
+    <div style={{ display: 'grid', gap: 12 }}>
+      <div style={{ display: 'flex', gap: 8 }}>
+        <button type="button" className={activeKind === 'risks' ? 'primary-button' : 'select-button'} onClick={() => setActiveKind('risks')}>Risks</button>
+        <button type="button" className={activeKind === 'issues' ? 'primary-button' : 'select-button'} onClick={() => setActiveKind('issues')}>Issues</button>
+      </div>
+      {activeKind === 'risks' ? <RisksModule ctx={ctx} /> : <IssuesModule ctx={ctx} />}
+    </div>
+  );
 }

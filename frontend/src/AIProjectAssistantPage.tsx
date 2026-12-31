@@ -51,12 +51,12 @@ export default function AIProjectAssistantPage({ apiBase }: { apiBase?: string }
   return <section className="assistant-page">
     <article className="panel">
       <div className="panel-heading"><div><h2>AI project management assistant</h2><p>Ask questions about your authorized projects, overdue tasks, risks, issues, and workload.</p></div><span className="assistant-icon"><Bot size={20} /></span></div>
-      <div className="assistant-privacy"><Sparkles size={16} /><span>Only a minimized summary of records you can access is sent to Google AI. Attachments, credentials, emails, and descriptions are excluded. Answers are generated live; unavailable AI is reported, never simulated.</span></div>
+      <div className="assistant-privacy"><Sparkles size={16} /><span>Answers are computed live from records you are authorized to access (using Google AI when configured, otherwise WorkSphere?s built-in live-data intelligence engine). Attachments and credentials are excluded; sample or simulated data is never used.</span></div>
       {error && <div className="client-error">{error}<button onClick={() => setError('')} aria-label="Dismiss">×</button></div>}
       <div className="assistant-examples">{examples.map((example) => <button key={example} disabled={busy} onClick={() => void request('ask', { question: example })}><MessageCircle size={14} />{example}</button>)}</div>
       <div className="assistant-actions"><button className="select-button" disabled={busy} onClick={() => void request('summary')}><Sparkles size={15} />Project health summary</button><button className="select-button" disabled={busy} onClick={() => void request('report', { month: currentMonth() })}>Generate this month’s report</button></div>
       <form className="assistant-question" onSubmit={submit}><input maxLength={2000} value={question} onChange={(event) => setQuestion(event.target.value)} placeholder="Ask a question about your workspace…" /><button className="primary-button" disabled={busy || question.trim().length < 3}><Send size={15} />{busy ? 'Thinking…' : 'Ask'}</button></form>
     </article>
-    <div className="assistant-answers">{answers.map((answer, index) => <article className="panel assistant-answer" key={`${answer.generatedAt}-${index}`}><div className="panel-heading"><div><h3>Workspace answer</h3><small>{answer.provider} · {new Date(answer.generatedAt).toLocaleString()}</small></div><Bot size={18} /></div><p>{answer.answer}</p></article>)}</div>
+    <div className="assistant-answers">{answers.map((answer, index) => <article className="panel assistant-answer" key={`${answer.generatedAt}-${index}`}><div className="panel-heading"><div><h3>Workspace answer</h3><small>{answer.provider} · {new Date(answer.generatedAt).toLocaleString()}</small></div><Bot size={18} /></div><p style={{ whiteSpace: 'pre-line' }}>{answer.answer}</p></article>)}</div>
   </section>;
 }

@@ -113,7 +113,7 @@ router.patch('/users/:id/role', async (req, res, next) => {
 
 router.get('/projects', async (_req, res, next) => {
   try {
-    const [rows] = await pool.execute<RowDataPacket[]>(`SELECT p.id,p.company_id AS companyId,c.name AS companyName,
+    const [rows] = await pool.execute<RowDataPacket[]>(`SELECT p.id,p.company_id AS companyId,ANY_VALUE(c.name) AS companyName,
       p.project_code AS code,p.name,p.status,p.priority,p.deadline,p.budget,
       COUNT(DISTINCT CASE WHEN t.status NOT IN ('completed','cancelled') THEN t.id END) AS openTasks,
       COUNT(DISTINCT t.id) AS taskCount
@@ -160,14 +160,14 @@ router.patch('/projects/:id', async (req, res, next) => {
 
 router.get('/roles', async (_req, res, next) => {
   try {
-    const [rows] = await pool.execute<RowDataPacket[]>(`SELECT r.id,r.company_id AS companyId,c.name AS companyName,
+    const [rows] = await pool.execute<RowDataPacket[]>(`SELECT r.id,r.company_id AS companyId,ANY_VALUE(c.name) AS companyName,
       r.name,r.description,r.is_system AS isSystem,
       GROUP_CONCAT(p.id ORDER BY p.permission_key) AS permissionIds,
       GROUP_CONCAT(p.permission_key ORDER BY p.permission_key) AS permissionKeys
       FROM roles r LEFT JOIN companies c ON c.id=r.company_id
       LEFT JOIN role_permissions rp ON rp.role_id=r.id
       LEFT JOIN permissions p ON p.id=rp.permission_id
-      GROUP BY r.id ORDER BY c.name,r.name LIMIT 1000`);
+      GROUP BY r.id ORDER BY companyName,r.name LIMIT 1000`);
     return res.json({ data: rows.map((row) => ({
       ...row,
       permissionIds: row.permissionIds ? String(row.permissionIds).split(',').map(Number) : [],

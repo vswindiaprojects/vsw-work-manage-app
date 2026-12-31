@@ -26,6 +26,7 @@ import ResourcePlanningPage from './ResourcePlanningPage';
 import ReportsPage from './ReportsPage';
 import AIProjectAssistantPage from './AIProjectAssistantPage';
 import FeaturesPage from './FeaturesPage';
+import AdminControlsPage from './AdminControlsPage';
 import PortfoliosPage from './PortfoliosPage';
 import StrategicPlanningPage from './StrategicPlanningPage';
 import TemplatesPage from './TemplatesPage';
@@ -322,7 +323,8 @@ function App({ portal }: { portal?: 'admin' | 'super-admin' }) {
           active === 'My projects' && portalData ? <PortalHome data={portalData} section={active} /> :
           active === 'Calendar' ? <CalendarPage apiBase={apiBase} signedIn={connected} role={role} userId={user?.id} canSchedule={['company_admin','project_manager','team_leader'].includes(role)} onSignIn={() => setShowLogin(true)} /> :
           active === 'Attendance' ? <AttendancePage apiBase={apiBase} signedIn={connected} employeeMode={role === 'employee'} onSignIn={() => setShowLogin(true)} /> :
-          active === 'Settings' && role === 'company_admin' ? <AttendancePage apiBase={apiBase} signedIn={connected} employeeMode={false} onSignIn={() => setShowLogin(true)} /> :
+          active === 'Settings' && role === 'company_admin' ? <AdminControlsPage apiBase={apiBase} onNavigate={setActive} /> :
+          (active === 'Settings' || active === 'Admin controls') ? <AttendancePage apiBase={apiBase} signedIn={connected} employeeMode={false} onSignIn={() => setShowLogin(true)} /> :
           active === 'Reports' ? <ReportsPage apiBase={apiBase} role={role} signedIn={connected} onSignIn={() => setShowLogin(true)} /> :
           active === 'Resource planning' || active === 'Workload' ? <ResourcePlanningPage apiBase={apiBase} /> :
           active === 'AI assistant' ? <AIProjectAssistantPage apiBase={apiBase} /> :

@@ -128,7 +128,7 @@ router.get('/:type', async (req, res, next) => {
       const overdueCondition = type === 'overdue-tasks' ? " AND t.due_date<CURRENT_DATE AND t.status NOT IN ('completed','cancelled')" : '';
       const assigneeColumn = user(req).role === 'client' ? "'' AS assignees" : "GROUP_CONCAT(DISTINCT u.full_name ORDER BY u.full_name SEPARATOR ', ') AS assignees";
       [rows] = await pool.execute<RowDataPacket[]>(`SELECT t.id AS taskId,t.title AS taskTitle,t.status,t.priority,t.start_date AS startDate,t.due_date AS dueDate,
-        t.completed_at AS completedAt,p.id AS projectId,p.name AS projectName,${assigneeColumn}
+        t.completed_at AS completedAt,ANY_VALUE(p.id) AS projectId,ANY_VALUE(p.name) AS projectName,${assigneeColumn}
         FROM tasks t JOIN projects p ON p.id=t.project_id LEFT JOIN task_assignees ta ON ta.task_id=t.id
         LEFT JOIN employees e ON e.id=ta.employee_id LEFT JOIN users u ON u.id=e.user_id
         WHERE t.company_id=? AND ${taskProjectIn.sql} AND ${taskDateCondition}${overdueCondition}
@@ -151,7 +151,7 @@ router.get('/:type', async (req, res, next) => {
         LEFT JOIN employee_resource_capacity c ON c.employee_id=e.id
         LEFT JOIN task_assignees ta ON ta.employee_id=e.id LEFT JOIN tasks t ON t.id=ta.task_id
           AND t.project_id IN (${projects.length ? projects.map(() => '?').join(',') : 'NULL'}) AND t.created_at BETWEEN ? AND DATE_ADD(?,INTERVAL 1 DAY)
-        WHERE e.company_id=? AND ${employeeIn.sql} GROUP BY e.id ORDER BY assignedTasks DESC,u.full_name`,
+        WHERE e.company_id=? AND ${employeeIn.sql} GROUP BY e.id, u.full_name, e.employee_code, d.name, c.weekly_capacity_hours ORDER BY assignedTasks DESC, u.full_name`,
       [...projects,from,to,...projects,...projects,from,to,companyId,...employeeIn.values]);
       rows = rows.map((row) => ({ ...row, utilizationPercent: Number(row.weeklyCapacityHours) ? Math.round(Number(row.allocatedHours) * 100 / Number(row.weeklyCapacityHours)) : 0, overAllocated: Number(row.allocatedHours) > Number(row.weeklyCapacityHours) }));
     } else if (type === 'risk-reports') {
@@ -185,7 +185,7 @@ router.get('/:type', async (req, res, next) => {
         AND ${employeeIn.sql} AND p.id IN (${projects.length ? projects.map(() => '?').join(',') : 'NULL'})
         ORDER BY te.started_at DESC LIMIT 1000`, [companyId,from,to,...employeeIn.values,...projects]);
     } else {
-      [rows] = await pool.execute<RowDataPacket[]>(`SELECT p.id AS projectId,p.name AS projectName,p.status,p.deadline${budgetProjection},c.name AS clientName,
+      [rows] = await pool.execute<RowDataPacket[]>(`SELECT p.id AS projectId,p.name AS projectName,p.status,p.deadline${budgetProjection},ANY_VALUE(c.name) AS clientName,
         COUNT(DISTINCT t.id) AS totalTasks,COUNT(DISTINCT CASE WHEN t.status='completed' THEN t.id END) AS completedTasks
         FROM projects p LEFT JOIN clients c ON c.id=p.client_id AND c.company_id=p.company_id
         LEFT JOIN tasks t ON t.project_id=p.id AND t.company_id=p.company_id
