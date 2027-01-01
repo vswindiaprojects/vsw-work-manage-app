@@ -61,7 +61,9 @@ router.get('/monthly', async (req, res, next) => {
     if (Number.isNaN(startDate.getTime())) return res.status(400).json({ error: 'Choose a valid month.' });
     startDate.setUTCMonth(startDate.getUTCMonth() + 1); startDate.setUTCDate(0);
     const end = startDate.toISOString().slice(0, 10);
-    const endDate = new Date(`${end}T00:00:00Z`);
+    const today = localClock(new Date(), settings.timezone).date;
+    const effectiveEnd = today < end ? today : end;
+    const effectiveEndDate = new Date(`${effectiveEnd}T00:00:00Z`);
     let employeeFilter = ''; const employeeValues: any[] = [company];
     if (isEmployee) {
       const [employees] = await pool.execute<RowDataPacket[]>('SELECT id FROM employees WHERE company_id=? AND user_id=? AND employment_status <> \'inactive\'', [company, req.user!.id]);
@@ -73,7 +75,7 @@ router.get('/monthly', async (req, res, next) => {
     const [leaveRows] = await pool.execute<RowDataPacket[]>(`SELECT lr.employee_id AS employeeId, lr.start_date AS startDate, lr.end_date AS endDate, lr.leave_type AS leaveType, lr.half_day AS halfDay FROM leave_requests lr WHERE lr.company_id=? AND lr.status='approved' AND lr.start_date<=? AND lr.end_date>=?${isEmployee ? ' AND lr.employee_id=?' : ''}`, isEmployee ? [company, end, start, employeeRows[0].employeeId] : [company, end, start]);
     const [holidayRows] = await pool.execute<RowDataPacket[]>('SELECT name, holiday_date AS holidayDate FROM holidays WHERE company_id=? AND holiday_date BETWEEN ? AND ? ORDER BY holiday_date', [company, start, end]);
     const holidayDates = new Set(holidayRows.map((row) => sqlDate(row.holidayDate)));
-    const baseWorkdays = countWeekdays(new Date(`${start}T00:00:00Z`), endDate, holidayDates);
+    const baseWorkdays = countWeekdays(new Date(`${start}T00:00:00Z`), effectiveEndDate, holidayDates);
     const attendanceByEmployee = new Map<number, RowDataPacket[]>();
     for (const row of attendanceRows) { const key = Number(row.employeeId); const list = attendanceByEmployee.get(key) ?? []; list.push(row); attendanceByEmployee.set(key, list); }
     const employeeStart = (row: RowDataPacket) => {
@@ -84,20 +86,20 @@ router.get('/monthly', async (req, res, next) => {
     for (const employee of employeeRows) {
       const employeeId = Number(employee.employeeId); const from = employeeStart(employee);
       const fromDate = new Date(`${from > start ? from : start}T00:00:00Z`);
-      const employeeWorkdays = fromDate > endDate ? 0 : countWeekdays(fromDate, endDate, holidayDates);
+      const employeeWorkdays = fromDate > effectiveEndDate ? 0 : countWeekdays(fromDate, effectiveEndDate, holidayDates);
       let employeeLeaveDays = 0;
       for (const leave of leaveRows) {
         if (Number(leave.employeeId) !== employeeId) continue;
         const leaveFrom = new Date(`${sqlDate(leave.startDate)}T00:00:00Z`); const leaveTo = new Date(`${sqlDate(leave.endDate)}T00:00:00Z`);
         for (let day = leaveFrom; day <= leaveTo; day.setUTCDate(day.getUTCDate() + 1)) {
           const dateKey = day.toISOString().slice(0, 10); const weekday = day.getUTCDay();
-          if (dateKey >= from && dateKey <= end && weekday !== 0 && weekday !== 6 && !holidayDates.has(dateKey)) employeeLeaveDays += leave.halfDay ? 0.5 : 1;
+          if (dateKey >= from && dateKey <= effectiveEnd && weekday !== 0 && weekday !== 6 && !holidayDates.has(dateKey)) employeeLeaveDays += leave.halfDay ? 0.5 : 1;
         }
       }
       const employeeEligible = Math.max(0, employeeWorkdays - employeeLeaveDays);
       const employeePresent = (attendanceByEmployee.get(employeeId) ?? []).reduce((total, row) => {
         const workDate = sqlDate(row.workDate);
-        if (workDate < from) return total;
+        if (workDate < from || workDate > effectiveEnd) return total;
         return total + (row.status === 'present' ? 1 : row.status === 'half_day' ? 0.5 : 0);
       }, 0);
       leaveDaysTotal += employeeLeaveDays; eligibleDays += employeeEligible; presentEquivalent += employeePresent;
