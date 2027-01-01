@@ -137,8 +137,9 @@ function TaskEditDialog({ apiBase, signedIn, task, employees, onClose, onSaved }
   </div>;
 }
 
-export default function ProjectDetailDialog({ apiBase, signedIn, projectId, role = '', onClose, onChanged, onEditProject }: {
+export default function ProjectDetailDialog({ apiBase, signedIn, projectId, role = '', onClose, onChanged, onEditProject, onOpenEmployeeProjects }: {
   apiBase?: string; signedIn: boolean; projectId: number; role?: string; onClose: () => void; onChanged?: () => void; onEditProject?: (project: ProjectDetail) => void;
+  onOpenEmployeeProjects?: (employeeId: number, name: string) => void;
 }) {
   const isEmployee = role === 'employee';
   const canManageAll = ['company_admin', 'project_manager', 'team_leader'].includes(role);
@@ -325,7 +326,13 @@ export default function ProjectDetailDialog({ apiBase, signedIn, projectId, role
                         </span>
                       </div>
                     </td>
-                    <td style={{ whiteSpace: 'normal', minWidth: 130 }}>{task.assigneeNames || 'Unassigned'}</td>
+                    <td style={{ whiteSpace: 'normal', minWidth: 130 }}>
+                      {task.assigneeNames && onOpenEmployeeProjects && canManageAll && task.assigneeIds.length === task.assigneeNames.split(', ').length
+                        ? task.assigneeIds.map((employeeId, index, list) => <span key={`${task.id}-${employeeId}`}>
+                            <button type="button" onClick={() => onOpenEmployeeProjects(employeeId, task.assigneeNames.split(', ')[index])} title={`View projects for ${task.assigneeNames.split(', ')[index]}`} style={{ border: 0, padding: 0, background: 'transparent', cursor: 'pointer', font: 'inherit', color: '#5b52d8', textDecoration: 'underline', textUnderlineOffset: 2 }}>{task.assigneeNames.split(', ')[index]}</button>{index < list.length - 1 ? ', ' : ''}
+                          </span>)
+                        : (task.assigneeNames || 'Unassigned')}
+                    </td>
                     <td>{dateText(task.dueDate)}</td>
                     <td><span className={`priority priority-${task.priority}`}><i />{task.priority}</span></td>
                     <td>
@@ -349,7 +356,7 @@ export default function ProjectDetailDialog({ apiBase, signedIn, projectId, role
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                 <span className="avatar" style={{ width: 28, height: 28, display: 'grid', placeItems: 'center', borderRadius: 8, background: '#f0efff', color: '#6258e8', fontWeight: 700 }}>{member.name.slice(0, 1).toUpperCase()}</span>
                 <span style={{ minWidth: 0 }}>
-                  <strong style={{ display: 'block', fontSize: 11, color: '#38394b' }}>{member.name}{member.isManager ? <em style={{ marginLeft: 6, padding: '2px 5px', borderRadius: 4, background: '#eaf7f0', color: '#368568', fontStyle: 'normal', fontSize: 8 }}>MANAGER</em> : null}</strong>
+                  <strong style={{ display: 'block', fontSize: 11, color: '#38394b' }}>{canManageAll && onOpenEmployeeProjects ? <button type="button" onClick={() => onOpenEmployeeProjects(member.id, member.name)} title={`View projects for ${member.name}`} style={{ border: 0, padding: 0, background: 'transparent', cursor: 'pointer', font: 'inherit', color: '#5b52d8', textDecoration: 'underline', textUnderlineOffset: 2 }}>{member.name}</button> : member.name}{member.isManager ? <em style={{ marginLeft: 6, padding: '2px 5px', borderRadius: 4, background: '#eaf7f0', color: '#368568', fontStyle: 'normal', fontSize: 8 }}>MANAGER</em> : null}</strong>
                   <small style={{ display: 'block', marginTop: 2, fontSize: 9, color: '#8d8e9c' }}>{member.designation || member.departmentName || 'Team member'}</small>
                 </span>
               </div>

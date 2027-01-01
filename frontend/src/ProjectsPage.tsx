@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { CalendarDays, Eye, FolderKanban, MoreHorizontal, Plus, Search, X } from 'lucide-react';
 import ProjectDetailDialog from './ProjectDetailDialog';
+import EmployeeProjectsDialog from './EmployeeProjectsDialog';
 
 type Project = { id: number; code: string; name: string; description?: string | null; clientId?: number | null; clientName?: string | null; status: 'planning' | 'active' | 'on_hold' | 'completed' | 'cancelled'; priority: 'low' | 'medium' | 'high' | 'urgent'; startDate?: string | null; deadline?: string | null; budget?: number | null; taskCount: number; progress: number };
 type ClientOption = { id: number; name: string };
@@ -17,6 +18,7 @@ export default function ProjectsPage({ apiBase, signedIn, role = '', onSignIn }:
   const [editing, setEditing] = useState<Project | null>(null);
   const [planning, setPlanning] = useState<Project | null>(null);
   const [viewing, setViewing] = useState<Project | null>(null);
+  const [viewProjectsFor, setViewProjectsFor] = useState<{ id: number; name: string } | null>(null);
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -66,7 +68,8 @@ export default function ProjectsPage({ apiBase, signedIn, role = '', onSignIn }:
     </article>
     {canManage && (creating || editing) && <ProjectDialog apiBase={apiBase} clients={clients} project={editing} onClose={() => { setCreating(false); setEditing(null); }} onSaved={saved} />}
     {canPlan && planning && <ProjectPlanningDialog apiBase={apiBase} project={planning} onClose={()=>setPlanning(null)}/>}
-    {viewing && <ProjectDetailDialog apiBase={apiBase} signedIn={signedIn} projectId={viewing.id} role={role} onClose={() => setViewing(null)} onChanged={() => void load()} onEditProject={canManage ? (detail) => { setViewing(null); setEditing({ ...detail, priority: detail.priority, budget: detail.budget === null || detail.budget === undefined ? null : Number(detail.budget) }); } : undefined} />}
+    {viewing && <ProjectDetailDialog apiBase={apiBase} signedIn={signedIn} projectId={viewing.id} role={role} onClose={() => setViewing(null)} onChanged={() => void load()} onEditProject={canManage ? (detail) => { setViewing(null); setEditing({ ...detail, priority: detail.priority, budget: detail.budget === null || detail.budget === undefined ? null : Number(detail.budget) }); } : undefined} onOpenEmployeeProjects={role !== 'employee' ? (id, name) => { setViewing(null); setViewProjectsFor({ id, name }); } : undefined} />}
+    {viewProjectsFor && <EmployeeProjectsDialog apiBase={apiBase} signedIn={signedIn} employeeId={viewProjectsFor.id} role={role} onClose={() => setViewProjectsFor(null)} />}
   </section>;
 }
 

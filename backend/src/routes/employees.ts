@@ -67,6 +67,96 @@ router.get('/', async (req, res, next) => {
   } catch (error) { return next(error); }
 });
 
+router.get('/:id/projects', async (req, res, next) => {
+  const company = readCompany(req, res); if (!company) return;
+  const id = Number(req.params.id);
+  if (!Number.isSafeInteger(id) || id < 1) return res.status(400).json({ error: 'Invalid employee id.' });
+  try {
+    const [employeeRows] = await pool.execute<RowDataPacket[]>(`SELECT e.id, e.employee_code AS employeeCode, e.designation,
+        e.employment_status AS employmentStatus, u.full_name AS fullName, u.email, d.name AS department
+      FROM employees e
+      JOIN users u ON u.id=e.user_id AND u.company_id=e.company_id
+      LEFT JOIN departments d ON d.id=e.department_id AND d.company_id=e.company_id
+      WHERE e.id=? AND e.company_id=? LIMIT 1`, [id, company]);
+    if (!employeeRows[0]) return res.status(404).json({ error: 'Employee not found.' });
+    const role = req.user!.role;
+    if (role === 'team_leader') {
+      const [leaderRows] = await pool.execute<RowDataPacket[]>('SELECT id FROM employees WHERE user_id=? AND company_id=? LIMIT 1', [req.user!.id, company]);
+      if (!leaderRows[0]) return res.status(403).json({ error: 'Active team leader profile required.' });
+      const [reportRows] = await pool.execute<RowDataPacket[]>('SELECT id FROM employees WHERE id=? AND company_id=? AND manager_id=? LIMIT 1', [id, company, leaderRows[0].id]);
+      if (!reportRows.length) return res.status(403).json({ error: 'You can only view projects for your direct team members.' });
+    }
+
+    const filters = ['p.company_id=?', `(p.manager_id=? OR EXISTS (SELECT 1 FROM project_members pmt WHERE pmt.project_id=p.id AND pmt.employee_id=?) OR EXISTS (SELECT 1 FROM tasks tx JOIN task_assignees ta ON ta.task_id=tx.id WHERE tx.project_id=p.id AND ta.employee_id=?))`];
+    const values: any[] = [id, id, company, id, id, id];
+    if (role === 'project_manager') {
+      filters.push('p.manager_id=(SELECT me.id FROM employees me WHERE me.user_id=? AND me.company_id=p.company_id)');
+      values.push(req.user!.id);
+    }
+    if (role === 'team_leader') {
+      filters.push('EXISTS (SELECT 1 FROM project_members pmv JOIN employees te ON te.id=pmv.employee_id AND te.company_id=p.company_id WHERE pmv.project_id=p.id AND te.manager_id=(SELECT me.id FROM employees me WHERE me.user_id=? AND me.company_id=p.company_id))');
+      values.push(req.user!.id);
+    }
+    const [projectRows] = await pool.execute<RowDataPacket[]>(`SELECT p.id, p.project_code AS code, p.name, p.description, p.status, p.priority,
+        DATE_FORMAT(p.start_date, '%Y-%m-%d') AS startDate, DATE_FORMAT(p.deadline, '%Y-%m-%d') AS deadline, p.budget,
+        CASE WHEN p.manager_id=? THEN 1 ELSE 0 END AS isManager,
+        ANY_VALUE(c.name) AS clientName, ANY_VALUE(mu.full_name) AS managerName,
+        COUNT(DISTINCT t.id) AS taskCount, COUNT(DISTINCT CASE WHEN t.status='completed' THEN t.id END) AS completedTasks,
+        (SELECT COUNT(*) FROM project_members pmc WHERE pmc.project_id=p.id) AS teamSize,
+        COALESCE(MAX(mine.assignedTaskCount),0) AS assignedTaskCount,
+        COALESCE(MAX(mine.completedAssignedTasks),0) AS completedAssignedTasks,
+        COALESCE(MAX(mine.openAssignedTasks),0) AS openAssignedTasks,
+        COALESCE(MAX(mine.overdueAssignedTasks),0) AS overdueAssignedTasks
+      FROM projects p
+      LEFT JOIN clients c ON c.id=p.client_id AND c.company_id=p.company_id
+      LEFT JOIN employees mgr ON mgr.id=p.manager_id AND mgr.company_id=p.company_id
+      LEFT JOIN users mu ON mu.id=mgr.user_id AND mu.company_id=mgr.company_id
+      LEFT JOIN tasks t ON t.project_id=p.id AND t.company_id=p.company_id
+      LEFT JOIN (SELECT t2.project_id,
+          SUM(t2.status <> 'cancelled') AS assignedTaskCount,
+          SUM(t2.status='completed') AS completedAssignedTasks,
+          SUM(t2.status NOT IN ('completed','cancelled')) AS openAssignedTasks,
+          SUM(t2.status NOT IN ('completed','cancelled') AND t2.due_date IS NOT NULL AND t2.due_date < CURRENT_DATE) AS overdueAssignedTasks
+        FROM tasks t2 JOIN task_assignees ta2 ON ta2.task_id=t2.id
+        WHERE ta2.employee_id=? GROUP BY t2.project_id) mine ON mine.project_id=p.id
+      WHERE ${filters.join(' AND ')}
+      GROUP BY p.id
+      ORDER BY p.project_code IS NULL, p.project_code ASC, p.id ASC LIMIT 500`, values);
+
+    const projects = projectRows.map((row) => {
+      const taskCount = Number(row.taskCount ?? 0) || 0;
+      const completedTasks = Number(row.completedTasks ?? 0) || 0;
+      const assignedTaskCount = Number(row.assignedTaskCount ?? 0) || 0;
+      const completedAssignedTasks = Number(row.completedAssignedTasks ?? 0) || 0;
+      return {
+        ...row,
+        id: Number(row.id),
+        budget: row.budget === null || row.budget === undefined ? null : Number(row.budget),
+        isManager: Boolean(Number(row.isManager)),
+        taskCount, completedTasks,
+        teamSize: Number(row.teamSize ?? 0) || 0,
+        progress: taskCount ? Math.round(completedTasks / taskCount * 100) : 0,
+        assignedTaskCount, completedAssignedTasks,
+        openAssignedTasks: Number(row.openAssignedTasks ?? 0) || 0,
+        overdueAssignedTasks: Number(row.overdueAssignedTasks ?? 0) || 0,
+        assignedProgress: assignedTaskCount ? Math.round(completedAssignedTasks / assignedTaskCount * 100) : 0,
+      };
+    });
+
+    const employee = employeeRows[0];
+    return res.json({
+      data: {
+        employee: {
+          id: Number(employee.id), employeeCode: employee.employeeCode, designation: employee.designation,
+          employmentStatus: employee.employmentStatus, fullName: employee.fullName, email: employee.email,
+          department: employee.department ?? null,
+        },
+        projects,
+      },
+    });
+  } catch (error) { return next(error); }
+});
+
 router.post('/', async (req, res, next) => {
   const company = companyId(req, res); if (!company) return;
   const parsed = input.safeParse(req.body);
