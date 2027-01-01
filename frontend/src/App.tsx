@@ -14,6 +14,7 @@ import SuperAdminPage from './SuperAdminPage';
 import EmployeesPage from './EmployeesPage';
 import TasksPage from './TasksPage';
 import AttendancePage from './AttendancePage';
+import QuickAttendance from './QuickAttendance';
 import LeavePage from './LeavePage';
 import TimeTrackingPage from './TimeTrackingPage';
 import GoalsPage from './GoalsPage';
@@ -331,13 +332,13 @@ function App({ portal }: { portal?: 'admin' | 'super-admin' }) {
 
           {!connected && <div className="connect-banner"><Sparkles size={16} /><span>{apiBase ? 'Sign in to load live workspace records.' : 'Live API is not configured for this deployment.'}</span><button onClick={() => setShowLogin(true)}>{apiBase ? 'Sign in' : 'Setup guide'} <ChevronRight size={14} /></button></div>}
 
-          {portalData && active === portalData.title ? <PortalHome data={portalData} /> : active === 'Overview' ? <>
+          {portalData && active === portalData.title ? <>{user?.role === 'employee' && <article className="panel" style={{ padding: 17, marginBottom: 15 }}><div className="panel-heading"><div><h2>Today’s attendance</h2><p>Mark check in or check out with your current location</p></div></div><QuickAttendance apiBase={apiBase} signedIn={connected} employeeMode /></article>}<PortalHome data={portalData} /></> : active === 'Overview' ? <>
           {summaryLoaded ? <>
 
 
           <section className="dashboard-grid"><article className="panel progress-panel"><div className="panel-heading"><div><h2>Project activity</h2><p>Tasks completed across your workspace</p></div><div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}><select className="select-button" aria-label="Project activity range" value={trendRange} onChange={(e) => setTrendRange(e.target.value as 'year' | 'month' | 'projects')} style={{ cursor: 'pointer', paddingRight: 10 }}><option value="projects">By project (ascending)</option><option value="year">This year</option><option value="month">This month (daily)</option></select><a href="/project-activity-graph.html" style={{ fontSize: 11, color: '#5b50e8', textDecoration: 'none', fontWeight: 600 }}>Full page ?</a></div></div><div className="chart-wrap" style={{ height: 'auto', margin: '0' }}><Suspense fallback={<div className="chart-loading">Loading chart…</div>}><ActivityChart data={trendRange === 'projects' ? summary.projectCumulative : trendRange === 'year' ? summary.projectTrend : summary.dailyTrend} connected={connected} cumulative={trendRange === 'projects'} /></Suspense></div></article>
 
-            <article className="panel attendance-panel"><div className="panel-heading"><div><h2>Today’s attendance</h2><p>Employee check-in overview</p></div><button className="more-button" aria-label="More attendance options"><MoreHorizontal size={19} /></button></div><div className="attendance-total"><div className="attendance-ring"><div><strong>{summary.attendanceRate}%</strong><small>attendance</small></div></div><div className="attendance-count"><span><i className="legend-dot indigo-dot" />Present <strong>{summary.presentToday}</strong></span><span><i className="legend-dot gray-dot" />Not checked in <strong>{Math.max(0, summary.employees - summary.presentToday)}</strong></span></div></div><div className="attendance-foot"><span><Clock3 size={15} />Live attendance records</span><button onClick={() => setActive('Attendance')}>View attendance <ChevronRight size={14} /></button></div></article>
+            <article className="panel attendance-panel"><div className="panel-heading"><div><h2>Today’s attendance</h2><p>Employee check-in overview</p></div><button className="more-button" aria-label="More attendance options"><MoreHorizontal size={19} /></button></div><div className="attendance-total"><div className="attendance-ring"><div><strong>{summary.attendanceRate}%</strong><small>attendance</small></div></div><div className="attendance-count"><span><i className="legend-dot indigo-dot" />Present <strong>{summary.presentToday}</strong></span><span><i className="legend-dot gray-dot" />Not checked in <strong>{Math.max(0, summary.employees - summary.presentToday)}</strong></span></div></div><div className="attendance-foot"><span><Clock3 size={15} />Live attendance records</span><button onClick={() => setActive('Attendance')}>View attendance <ChevronRight size={14} /></button></div><QuickAttendance apiBase={apiBase} signedIn={connected} onCounts={(presentToday, attendanceRate) => setSummary((current) => { const next = { ...current, presentToday, attendanceRate }; try { localStorage.setItem('worksphere_summary_cache', JSON.stringify(next)); } catch { /* ignore */ } return next; })} /></article>
           </section>
 
           <section className="stats-grid">

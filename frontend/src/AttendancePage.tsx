@@ -86,7 +86,9 @@ export default function AttendancePage({ apiBase, signedIn, employeeMode = false
       const response = await fetch(`${apiBase}/api/attendance/${action}`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${localStorage.getItem('worksphere_access_token') ?? ''}` }, body: JSON.stringify(location) });
       const result = response.status === 204 ? null : await response.json();
       if (!response.ok) throw new Error(result?.error ?? 'Attendance update failed.');
-      setNotice(action === 'check-in' ? 'You are checked in with your current location.' : 'You are checked out with your current location.');
+      const stamp = result?.data?.[action === 'check-in' ? 'checkIn' : 'checkOut'];
+      const timeText = stamp ? new Date(stamp).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true, ...(self?.settings.timezone ? { timeZone: self.settings.timezone } : {}) }) : '';
+      setNotice(`${action === 'check-in' ? 'Checked in' : 'Checked out'}${timeText ? ` at ${timeText}` : ''} · Location ${coordinateText(location.latitude, location.longitude)} saved`);
       await load();
     } catch (caught) { setError(caught instanceof Error ? caught.message : 'Attendance update failed.'); } finally { setSaving(false); }
   }
@@ -96,7 +98,7 @@ export default function AttendancePage({ apiBase, signedIn, employeeMode = false
     setError('');
     setNotice('');
     try {
-      const location = action === 'clear' ? {} : await currentPosition();
+      const location: Partial<GeoPosition> = action === 'clear' ? {} : await currentPosition();
       const response = await fetch(`${apiBase}/api/attendance/admin/${action}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${localStorage.getItem('worksphere_access_token') ?? ''}` },
@@ -104,7 +106,14 @@ export default function AttendancePage({ apiBase, signedIn, employeeMode = false
       });
       const result = await response.json();
       if (!response.ok) throw new Error(result?.error ?? 'Attendance update failed.');
-      setNotice(action === 'clear' ? 'Attendance record cleared.' : action === 'check-in' ? 'Employee checked in with your current location.' : 'Employee checked out with your current location.');
+      if (action === 'clear') {
+        setNotice('Attendance record cleared.');
+      } else {
+        const stamp = result?.data?.[action === 'check-in' ? 'checkIn' : 'checkOut'];
+        const timeText = stamp ? new Date(stamp).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true, timeZone: settings.timezone }) : '';
+        const coords = typeof location.latitude === 'number' && typeof location.longitude === 'number' ? coordinateText(location.latitude, location.longitude) : '';
+        setNotice(`${action === 'check-in' ? 'Checked in' : 'Checked out'}${timeText ? ` at ${timeText}` : ''}${coords ? ` · Location ${coords} saved` : ''}`);
+      }
       await load();
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'Attendance update failed.');
