@@ -13,6 +13,7 @@ import ProjectTeamAssignmentPage from './ProjectTeamAssignmentPage';
 import SuperAdminPage from './SuperAdminPage';
 import EmployeesPage from './EmployeesPage';
 import TasksPage from './TasksPage';
+import EmployeeProjectsPage from './EmployeeProjectsPage';
 import AttendancePage from './AttendancePage';
 import QuickAttendance from './QuickAttendance';
 import LeavePage from './LeavePage';
@@ -296,7 +297,7 @@ function App({ portal }: { portal?: 'admin' | 'super-admin' }) {
     return 'INSIGHTS';
   };
   const portalNav = (portalData?.navigation as string[] | undefined)?.map((label) => ({ label, icon: portalIcon(label), group: portalGroup(label) }));
-  const visibleNav = portalNav?.length ? portalNav : user?.role === 'employee' ? nav.filter((item) => ['Features', 'My tasks', 'Attendance', 'Time tracking', 'My leave', 'Approvals', 'Cross-team', 'Inbox', 'Resource planning', 'Reports', 'AI assistant'].includes(item.label)) : user?.role === 'client' ? nav.filter((item) => ['Features', 'My projects', 'Billing', 'Inbox'].includes(item.label)) : nav.filter((item) => item.label !== 'My leave' && item.label !== 'My projects');
+  const visibleNav = portalNav?.length ? portalNav : user?.role === 'employee' ? nav.filter((item) => ['Features', 'My tasks', 'My projects', 'Attendance', 'Time tracking', 'My leave', 'Approvals', 'Cross-team', 'Inbox', 'Resource planning', 'Reports', 'AI assistant'].includes(item.label)) : user?.role === 'client' ? nav.filter((item) => ['Features', 'My projects', 'Billing', 'Inbox'].includes(item.label)) : nav.filter((item) => item.label !== 'My leave' && item.label !== 'My projects');
 
   const filteredTasks = useMemo(() => summary.tasks.filter((task) =>
     `${task.title} ${task.project} ${task.assignee}`.toLowerCase().includes(search.toLowerCase())), [search, summary.tasks]);
@@ -368,6 +369,7 @@ function App({ portal }: { portal?: 'admin' | 'super-admin' }) {
           active === 'People' || active === 'Team members' ? <EmployeesPage apiBase={apiBase} signedIn={connected} role={role} readOnly={role !== 'company_admin'} onSignIn={() => setShowLogin(true)} /> :
           active === 'My tasks' ? <TasksPage apiBase={apiBase} signedIn={connected} role={role} employeeMode={role === 'employee'} onSignIn={() => setShowLogin(true)} /> :
           active === 'Approvals' ? <ApprovalsPage apiBase={apiBase} signedIn={connected} role={role} onSignIn={() => setShowLogin(true)} /> :
+          active === 'My projects' && role === 'employee' ? <EmployeeProjectsPage apiBase={apiBase} signedIn={connected} /> :
           active === 'My projects' && portalData ? <PortalHome data={portalData} section={active} /> :
           active === 'Calendar' ? <CalendarPage apiBase={apiBase} signedIn={connected} role={role} userId={user?.id} canSchedule={['company_admin','project_manager','team_leader'].includes(role)} onSignIn={() => setShowLogin(true)} /> :
           active === 'Attendance' ? <AttendancePage apiBase={apiBase} signedIn={connected} employeeMode={role === 'employee'} onSignIn={() => setShowLogin(true)} /> :

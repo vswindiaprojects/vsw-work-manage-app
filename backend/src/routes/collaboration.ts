@@ -48,6 +48,14 @@ async function spaceAccess(spaceId: number, companyId: number) {
 async function canManageSpace(req: Request, space: RowDataPacket) {
   return req.user?.role === 'company_admin' || Number(space.createdBy) === Number(req.user?.id);
 }
+async function employeeIdForUser(userId: number, companyId: number) {
+  const [rows] = await pool.execute<RowDataPacket[]>('SELECT id FROM employees WHERE user_id=? AND company_id=? LIMIT 1', [userId, companyId]);
+  return rows[0] ? Number(rows[0].id) : null;
+}
+async function isSpaceMember(spaceId: number, employeeId: number) {
+  const [rows] = await pool.execute<RowDataPacket[]>('SELECT 1 FROM collaboration_members WHERE space_id=? AND employee_id=? LIMIT 1', [spaceId, employeeId]);
+  return rows.length > 0;
+}
 
 router.get('/employees', async (req, res, next) => {
   const companyId = company(req, res); if (!companyId) return;
@@ -67,14 +75,21 @@ router.get('/employees', async (req, res, next) => {
 router.get('/', async (req, res, next) => {
   const companyId = company(req, res); if (!companyId) return;
   try {
+    let scope = 's.company_id=?'; const params: number[] = [companyId];
+    if (req.user?.role === 'employee') {
+      const employeeId = await employeeIdForUser(req.user.id, companyId);
+      if (!employeeId) return res.status(403).json({ error: 'Active employee profile required.' });
+      scope += ' AND EXISTS (SELECT 1 FROM collaboration_members mine WHERE mine.space_id=s.id AND mine.employee_id=?)';
+      params.push(employeeId);
+    }
     const [spaces] = await pool.execute<RowDataPacket[]>(
       `SELECT s.id, s.title, s.description, s.status, s.due_date AS dueDate, s.created_by AS createdBy,
         u.full_name AS createdByName, s.created_at AS createdAt, s.updated_at AS updatedAt,
         (SELECT COUNT(*) FROM collaboration_members cm WHERE cm.space_id=s.id) AS memberCount,
         (SELECT COUNT(*) FROM collaboration_messages msg WHERE msg.space_id=s.id) AS messageCount
        FROM collaboration_spaces s JOIN users u ON u.id=s.created_by
-       WHERE s.company_id=? ORDER BY FIELD(s.status,'active','archived'), s.updated_at DESC, s.id DESC`,
-      [companyId],
+       WHERE ${scope} ORDER BY FIELD(s.status,'active','archived'), s.updated_at DESC, s.id DESC`,
+      params,
     );
     return res.json({ data: spaces });
   } catch (error) { return next(error); }
@@ -87,6 +102,10 @@ router.get('/:id', async (req, res, next) => {
   try {
     const space = await spaceAccess(id, companyId);
     if (!space) return res.status(404).json({ error: 'Collaboration space not found.' });
+    if (req.user?.role === 'employee') {
+      const employeeId = await employeeIdForUser(req.user.id, companyId);
+      if (!employeeId || !(await isSpaceMember(id, employeeId))) return res.status(404).json({ error: 'Collaboration space not found.' });
+    }
     const [members] = await pool.execute<RowDataPacket[]>(
       `SELECT e.id AS employeeId, u.full_name AS name, e.designation, d.name AS department, cm.added_at AS addedAt
        FROM collaboration_members cm JOIN employees e ON e.id=cm.employee_id AND e.company_id=?

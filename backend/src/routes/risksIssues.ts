@@ -594,7 +594,14 @@ router.post('/issues/:id/escalate', async (req, res, next) => {
   try {
     const row = await findIssue(req, id);
     if (!row) return res.status(404).json({ error: 'Issue not found.' });
-    if (!(await requireProject(req, res, Number(row.project_id)))) return;
+    const projectId = Number(row.project_id);
+    if (!(await requireProject(req, res, projectId))) return;
+    const privileged = hasManagerRole(user) && (await canManageProjectId(user, projectId));
+    if (!privileged) {
+      const ownerMatch = await isIssueOwner(user, row.owner_id === null || row.owner_id === undefined ? null : Number(row.owner_id));
+      const reporterMatch = Number(row.reported_by) === user.id;
+      if (!ownerMatch && !reporterMatch) return res.status(403).json({ error: 'Only project managers, the reporter, or the assignee can escalate this issue.' });
+    }
     const currentLevel = Number(row.escalation_level ?? 0);
     let nextLevel: number;
     if (parsed.data.level !== undefined) {

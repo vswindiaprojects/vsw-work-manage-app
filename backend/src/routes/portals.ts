@@ -64,7 +64,11 @@ router.get('/me', async (req, res, next) => {
         { label: role === 'team_leader' ? 'Awaiting review' : 'Overdue', value: Number(role === 'team_leader' ? taskStats[0]?.awaitingReview : taskStats[0]?.overdue ?? 0) },
       ];
       const [projects] = await pool.execute<RowDataPacket[]>(`SELECT p.id,p.project_code AS code,p.name,p.status,p.priority,p.start_date AS startDate,p.deadline,p.budget,COUNT(DISTINCT CASE WHEN t.status<>'cancelled' THEN t.id END) AS taskCount,COUNT(DISTINCT CASE WHEN t.status='completed' THEN t.id END) AS completedTasks FROM projects p LEFT JOIN tasks t ON t.project_id=p.id AND t.company_id=p.company_id WHERE p.company_id=? AND ${projectScope} GROUP BY p.id ORDER BY p.deadline IS NULL,p.deadline LIMIT 100`, [companyId, ...scopeValues]);
-      data.projects = projects.map((p) => ({ ...p, progress: Number(p.taskCount) ? Math.round(Number(p.completedTasks) * 100 / Number(p.taskCount)) : 0 }));
+      data.projects = projects.map((p) => {
+        const mapped: Record<string, unknown> = { ...p, progress: Number(p.taskCount) ? Math.round(Number(p.completedTasks) * 100 / Number(p.taskCount)) : 0 };
+        if (role === 'employee') delete mapped.budget;
+        return mapped;
+      });
       const [tasks] = await pool.execute<RowDataPacket[]>(`SELECT t.id,t.project_id AS projectId,t.title,t.status,t.priority,t.due_date AS dueDate,p.name AS projectName FROM tasks t JOIN projects p ON p.id=t.project_id AND p.company_id=t.company_id WHERE t.company_id=? AND ${taskScope} ORDER BY t.due_date IS NULL,t.due_date LIMIT 30`, [companyId, ...taskValues]);
       data.tasks = tasks;
       if (['project_manager','team_leader'].includes(role)) {
