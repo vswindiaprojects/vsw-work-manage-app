@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
-import { CalendarDays, Check, CircleAlert, Download, FileText, FolderKanban, RefreshCw, ShieldAlert, Target, Users, X } from 'lucide-react';
+import { CalendarDays, Check, CircleAlert, Download, FileText, FolderKanban, Pencil, RefreshCw, ShieldAlert, Target, Users, X } from 'lucide-react';
 
 type ProjectStatus = 'planning' | 'active' | 'on_hold' | 'completed' | 'cancelled';
 type TaskStatus = 'backlog' | 'todo' | 'in_progress' | 'under_review' | 'on_hold' | 'completed' | 'cancelled';
@@ -16,7 +16,7 @@ type DetailRisk = { id: number; title: string; description?: string | null; cate
 type DetailIssue = { id: number; title: string; description?: string | null; resolution?: string | null; priority?: string | null; severity?: string | null; status: string; dueDate?: string | null; escalationLevel?: number; ownerName?: string | null; reporterName?: string | null; resolvedAt?: string | null };
 type DetailFile = { id: number; name: string; mimeType?: string | null; byteSize: number; version: number; issueId?: number | null; uploadedBy?: string | null; createdAt?: string | null };
 type ProjectDetail = {
-  id: number; code: string; name: string; description?: string | null; status: ProjectStatus; priority: string;
+  id: number; code: string; name: string; description?: string | null; status: ProjectStatus; priority: 'low' | 'medium' | 'high' | 'urgent';
   startDate?: string | null; deadline?: string | null; budget?: number | string | null;
   clientId?: number | null; clientName?: string | null; clientContactName?: string | null; managerName?: string | null;
   createdAt?: string | null; updatedAt?: string | null;
@@ -27,6 +27,7 @@ type ProjectDetail = {
 
 const projectStatusLabel: Record<string, string> = { planning: 'Planning', active: 'Active', on_hold: 'On hold', completed: 'Completed', cancelled: 'Cancelled' };
 const editableStatuses: TaskStatus[] = ['todo', 'in_progress', 'under_review', 'on_hold', 'completed'];
+const allStatuses: TaskStatus[] = ['backlog', 'todo', 'in_progress', 'under_review', 'on_hold', 'completed', 'cancelled'];
 const statusLabel = (status: string) => status.replaceAll('_', ' ');
 const dateText = (value?: string | null) => value ? String(value).slice(0, 10) : 'Not set';
 const dateTimeText = (value?: string | null) => {
@@ -67,14 +68,86 @@ function Empty({ children }: { children: ReactNode }) {
   return <div style={{ padding: '14px 0 4px', textAlign: 'center', color: '#999aa8', fontSize: 11 }}>{children}</div>;
 }
 
-export default function ProjectDetailDialog({ apiBase, signedIn, projectId, role = '', onClose, onChanged }: {
-  apiBase?: string; signedIn: boolean; projectId: number; role?: string; onClose: () => void; onChanged?: () => void;
+type EmployeeOption = { id: number; fullName: string };
+
+function TaskEditDialog({ apiBase, signedIn, task, employees, onClose, onSaved }: {
+  apiBase?: string; signedIn: boolean; task: DetailTask; employees: EmployeeOption[]; onClose: () => void; onSaved: (message: string) => void | Promise<void>;
+}) {
+  const [form, setForm] = useState({
+    title: task.title,
+    description: task.description ?? '',
+    status: task.status as TaskStatus,
+    priority: task.priority,
+    dueDate: task.dueDate?.slice(0, 10) ?? '',
+    assigneeIds: task.assigneeIds.map(String),
+  });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const update = (field: keyof typeof form, value: string | string[]) => setForm((current) => ({ ...current, [field]: value }));
+
+  async function submit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!apiBase || !signedIn) { setError('Sign in to update this task.'); return; }
+    setBusy(true); setError('');
+    try {
+      const response = await fetch(`${apiBase}/api/tasks/${task.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${localStorage.getItem('worksphere_access_token') ?? ''}` },
+        body: JSON.stringify({
+          title: form.title,
+          description: form.description || null,
+          status: form.status,
+          priority: form.priority,
+          dueDate: form.dueDate || null,
+          assigneeIds: form.assigneeIds.map(Number).filter((id) => Number.isSafeInteger(id) && id > 0),
+        }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error ?? 'Could not update task.');
+      await onSaved(`Task updated: ${form.title}.`);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Could not update task.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <div className="dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+    <form className="login-dialog project-dialog" onSubmit={submit} style={{ width: 'min(100%, 560px)', maxHeight: '92vh', overflowY: 'auto' }}>
+      <div className="dialog-top">
+        <div className="brand-mark"><Pencil size={17} /></div>
+        <button type="button" className="icon-button" onClick={onClose} aria-label="Close"><X size={18} /></button>
+      </div>
+      <h2>Edit task</h2>
+      <p>Update task details, assignment and work status.</p>
+      {error && <div className="client-error" style={{ margin: '0 0 10px' }}>{error}<button type="button" onClick={() => setError('')} aria-label="Dismiss"><X size={14} /></button></div>}
+      <label>Task title<input autoFocus required minLength={2} maxLength={240} value={form.title} onChange={(event) => update('title', event.target.value)} /></label>
+      <label>Description<textarea rows={3} value={form.description} onChange={(event) => update('description', event.target.value)} /></label>
+      <div className="client-form-row">
+        <label>Status<select value={form.status} onChange={(event) => update('status', event.target.value)}>{allStatuses.map((status) => <option key={status} value={status}>{statusLabel(status)}</option>)}</select></label>
+        <label>Priority<select value={form.priority} onChange={(event) => update('priority', event.target.value)}><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option><option value="urgent">Urgent</option></select></label>
+      </div>
+      <label>Due date<input type="date" value={form.dueDate} onChange={(event) => update('dueDate', event.target.value)} /></label>
+      <label>Assignees<select multiple value={form.assigneeIds} onChange={(event) => update('assigneeIds', [...event.target.selectedOptions].map((option) => option.value))}>{employees.map((employee) => <option key={employee.id} value={employee.id}>{employee.fullName}</option>)}</select><small className="form-help">Hold Ctrl to select more than one person.</small></label>
+      <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 14 }}>
+        <button type="button" className="select-button" onClick={onClose} disabled={busy}>Cancel</button>
+        <button type="submit" className="primary-button" disabled={busy}>{busy ? 'Saving…' : 'Save task'}</button>
+      </div>
+    </form>
+  </div>;
+}
+
+export default function ProjectDetailDialog({ apiBase, signedIn, projectId, role = '', onClose, onChanged, onEditProject }: {
+  apiBase?: string; signedIn: boolean; projectId: number; role?: string; onClose: () => void; onChanged?: () => void; onEditProject?: (project: ProjectDetail) => void;
 }) {
   const isEmployee = role === 'employee';
+  const canManageAll = ['company_admin', 'project_manager', 'team_leader'].includes(role);
   const [project, setProject] = useState<ProjectDetail | null>(null);
   const [loading, setLoading] = useState(false);
   const [busyTask, setBusyTask] = useState<number | null>(null);
   const [downloading, setDownloading] = useState<number | null>(null);
+  const [editingTask, setEditingTask] = useState<DetailTask | null>(null);
+  const [employees, setEmployees] = useState<EmployeeOption[]>([]);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const token = () => localStorage.getItem('worksphere_access_token') ?? '';
@@ -99,6 +172,22 @@ export default function ProjectDetailDialog({ apiBase, signedIn, projectId, role
     setProject(null); setError(''); setNotice('');
     void load();
   }, [load]);
+
+  useEffect(() => {
+    if (!canManageAll || !apiBase || !signedIn) { setEmployees([]); return; }
+    let cancelled = false;
+    fetch(`${apiBase}/api/employees`, { headers: { Authorization: `Bearer ${localStorage.getItem('worksphere_access_token') ?? ''}` } })
+      .then((response) => response.ok ? response.json() : null)
+      .then((result) => {
+        if (cancelled || !result) return;
+        const options = Array.isArray(result.data) ? result.data
+          .filter((employee: any) => employee.employmentStatus === 'active' && employee.id && employee.fullName)
+          .map((employee: any) => ({ id: Number(employee.id), fullName: String(employee.fullName) })) : [];
+        setEmployees(options);
+      })
+      .catch(() => { if (!cancelled) setEmployees([]); });
+    return () => { cancelled = true; };
+  }, [apiBase, canManageAll, signedIn]);
 
   async function changeTaskStatus(task: DetailTask, status: TaskStatus) {
     if (!apiBase || !signedIn) return;
@@ -143,8 +232,15 @@ export default function ProjectDetailDialog({ apiBase, signedIn, projectId, role
   }
 
   const hasPersonal = project && project.myTaskCount !== undefined && project.myTaskCount !== null;
+  const employeeOptions = (() => {
+    const map = new Map<number, string>();
+    for (const employee of employees) map.set(employee.id, employee.fullName);
+    for (const member of project?.members ?? []) if (!map.has(member.id)) map.set(member.id, member.name);
+    return Array.from(map, ([id, fullName]) => ({ id, fullName }));
+  })();
 
-  return <div className="dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+  return <>
+    <div className="dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
     <div className="login-dialog project-dialog" role="dialog" aria-modal="true" aria-label="Project details" style={{ width: 'min(100%, 980px)', maxHeight: '92vh', overflowY: 'auto', padding: 22, display: 'block' }}>
       <div className="dialog-top" style={{ marginBottom: 14 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 11, minWidth: 0 }}>
@@ -155,6 +251,7 @@ export default function ProjectDetailDialog({ apiBase, signedIn, projectId, role
           </div>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, flex: 'none' }}>
+          {onEditProject && project && <button type="button" className="select-button" onClick={() => onEditProject(project)} title="Edit project details"><Pencil size={13} /> Edit project</button>}
           <button type="button" className="select-button" onClick={() => void load()} disabled={loading} title="Refresh project details"><RefreshCw size={13} /> {loading ? 'Loading…' : 'Refresh'}</button>
           <button type="button" className="icon-button" onClick={onClose} aria-label="Close"><X size={18} /></button>
         </div>
@@ -209,14 +306,15 @@ export default function ProjectDetailDialog({ apiBase, signedIn, projectId, role
           </div>
         </article>
 
-        <Section icon={<Check size={15} />} title="Project tasks" count={project.tasks.length} subtitle={isEmployee ? 'You can update status only for tasks assigned to you. Other tasks are read-only.' : 'All tasks in this project.'}>
+        <Section icon={<Check size={15} />} title="Project tasks" count={project.tasks.length} subtitle={canManageAll ? 'Full access: update status for any task in this project.' : isEmployee ? 'You can update status only for tasks assigned to you. Other tasks are read-only.' : 'All tasks in this project.'}>
           {project.tasks.length ? <div className="task-table-wrap" style={{ margin: '0 -16px' }}>
             <table className="task-table tasks-table">
               <thead><tr><th>TASK</th><th>ASSIGNEES</th><th>DUE DATE</th><th>PRIORITY</th><th>STATUS</th></tr></thead>
               <tbody>
                 {project.tasks.map((task) => {
-                  const statuses = Array.from(new Set([task.status, ...editableStatuses]));
-                  const editable = isEmployee && task.isMine;
+                  const statusOptions = canManageAll ? allStatuses : editableStatuses;
+                  const statuses = Array.from(new Set([task.status, ...statusOptions]));
+                  const editable = canManageAll || (isEmployee && task.isMine);
                   return <tr key={task.id}>
                     <td style={{ paddingTop: 9, paddingBottom: 9, whiteSpace: 'normal', minWidth: 250 }}>
                       <div className="task-name" style={{ alignItems: 'flex-start' }}>
@@ -231,9 +329,12 @@ export default function ProjectDetailDialog({ apiBase, signedIn, projectId, role
                     <td>{dateText(task.dueDate)}</td>
                     <td><span className={`priority priority-${task.priority}`}><i />{task.priority}</span></td>
                     <td>
-                      {editable ? <select className={`status-select status-${task.status.replaceAll('_', '-')}`} value={task.status} disabled={busyTask === task.id} onChange={(event) => void changeTaskStatus(task, event.target.value as TaskStatus)}>
-                        {statuses.map((status) => <option key={status} value={status} disabled={!editableStatuses.includes(status)}>{statusLabel(status)}</option>)}
-                      </select> : <span className={`status-select status-${task.status.replaceAll('_', '-')}`} style={{ display: 'inline-flex', alignItems: 'center', cursor: 'default' }}>{statusLabel(task.status)}</span>}
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                        {editable ? <select className={`status-select status-${task.status.replaceAll('_', '-')}`} value={task.status} disabled={busyTask === task.id} onChange={(event) => void changeTaskStatus(task, event.target.value as TaskStatus)}>
+                          {statuses.map((status) => <option key={status} value={status} disabled={!canManageAll && !editableStatuses.includes(status)}>{statusLabel(status)}</option>)}
+                        </select> : <span className={`status-select status-${task.status.replaceAll('_', '-')}`} style={{ display: 'inline-flex', alignItems: 'center', cursor: 'default' }}>{statusLabel(task.status)}</span>}
+                        {canManageAll && <button type="button" className="select-button" onClick={() => setEditingTask(task)} title={`Edit ${task.title}`} style={{ height: 25, padding: '0 7px', flex: 'none' }}><Pencil size={11} /></button>}
+                      </div>
                     </td>
                   </tr>;
                 })}
@@ -332,5 +433,7 @@ export default function ProjectDetailDialog({ apiBase, signedIn, projectId, role
         </Section>
       </>}
     </div>
-  </div>;
+  </div>
+  {editingTask && <TaskEditDialog apiBase={apiBase} signedIn={signedIn} task={editingTask} employees={employeeOptions} onClose={() => setEditingTask(null)} onSaved={async (message) => { setNotice(message); setEditingTask(null); await load(true); onChanged?.(); }} />}
+  </>;
 }

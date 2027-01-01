@@ -66,7 +66,7 @@ export default function ProjectsPage({ apiBase, signedIn, role = '', onSignIn }:
     </article>
     {canManage && (creating || editing) && <ProjectDialog apiBase={apiBase} clients={clients} project={editing} onClose={() => { setCreating(false); setEditing(null); }} onSaved={saved} />}
     {canPlan && planning && <ProjectPlanningDialog apiBase={apiBase} project={planning} onClose={()=>setPlanning(null)}/>}
-    {viewing && <ProjectDetailDialog apiBase={apiBase} signedIn={signedIn} projectId={viewing.id} role={role} onClose={() => setViewing(null)} onChanged={() => void load()} />}
+    {viewing && <ProjectDetailDialog apiBase={apiBase} signedIn={signedIn} projectId={viewing.id} role={role} onClose={() => setViewing(null)} onChanged={() => void load()} onEditProject={canManage ? (detail) => { setViewing(null); setEditing({ ...detail, priority: detail.priority, budget: detail.budget === null || detail.budget === undefined ? null : Number(detail.budget) }); } : undefined} />}
   </section>;
 }
 
