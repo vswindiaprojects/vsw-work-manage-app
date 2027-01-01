@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { CalendarDays, Check, CircleAlert, FolderKanban, RefreshCw, Search, X } from 'lucide-react';
+import { CalendarDays, Check, CircleAlert, Eye, FolderKanban, RefreshCw, Search, X } from 'lucide-react';
+import ProjectDetailDialog from './ProjectDetailDialog';
 
 type ProjectStatus = 'planning' | 'active' | 'on_hold' | 'completed' | 'cancelled';
 type TaskStatus = 'backlog' | 'todo' | 'in_progress' | 'under_review' | 'on_hold' | 'completed' | 'cancelled';
@@ -23,6 +24,7 @@ export default function EmployeeProjectsPage({ apiBase, signedIn }: { apiBase?: 
   const [filter, setFilter] = useState('all');
   const [loading, setLoading] = useState(false);
   const [busyTask, setBusyTask] = useState<number | null>(null);
+  const [openProjectId, setOpenProjectId] = useState<number | null>(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
 
@@ -121,10 +123,11 @@ export default function EmployeeProjectsPage({ apiBase, signedIn }: { apiBase?: 
           return <article className="project-row" key={project.id} style={{ alignItems: 'flex-start', flexWrap: 'wrap' }}>
             <div className={`project-avatar project-avatar-${index % 3}`}><FolderKanban size={17} /></div>
             <div className="project-main" style={{ flex: '1 1 320px', minWidth: 0 }}>
-              <div className="project-title-line">
-                <strong>{project.name}</strong>
+              <div className="project-title-line" style={{ flexWrap: 'wrap' }}>
+                <button type="button" onClick={() => setOpenProjectId(project.id)} title="Open full project details" style={{ border: 0, padding: 0, background: 'transparent', cursor: 'pointer', font: 'inherit', fontWeight: 700, fontSize: 11, color: '#38394b', textAlign: 'left' }}>{project.name}</button>
                 <span className={`client-status project-status-${project.status.replace('_', '-')}`}>{projectStatusLabel[project.status] ?? project.status}</span>
                 <span className={`priority priority-${project.priority}`}><i />{project.priority}</span>
+                <button type="button" className="select-button" onClick={() => setOpenProjectId(project.id)} style={{ marginLeft: 'auto', height: 25, display: 'inline-flex', alignItems: 'center', gap: 5, padding: '0 8px', border: '1px solid #e7e6f5', borderRadius: 6, background: '#f7f6ff', color: '#5b52d8', fontSize: 9, fontWeight: 600, cursor: 'pointer' }}><Eye size={12} /> Full details</button>
               </div>
               <div className="project-meta">
                 <span>{project.code}</span><span className="meta-separator">·</span><span>{project.clientName ?? 'Internal project'}</span>
@@ -168,5 +171,6 @@ export default function EmployeeProjectsPage({ apiBase, signedIn }: { apiBase?: 
         {!loading && visible.length === 0 && <div className="empty-state"><Search size={18} /><strong>No assigned projects</strong><span>{projects.length === 0 ? 'Your manager has not assigned you to a project yet.' : 'Clear search or adjust the status filter.'}</span></div>}
       </div>
     </article>
+    {openProjectId !== null && <ProjectDetailDialog apiBase={apiBase} signedIn={signedIn} projectId={openProjectId} role="employee" onClose={() => setOpenProjectId(null)} onChanged={() => void load(true)} />}
   </section>;
 }

@@ -62,6 +62,77 @@ function employeeProjectDto(row: RowDataPacket) {
   };
 }
 
+async function projectRelations(projectId: number, companyId: number, employeeId: number | null) {
+  const [[taskRows], [memberRows], [milestoneRows], [riskRows], [issueRows], [fileRows]] = await Promise.all([
+    pool.execute<RowDataPacket[]>(`SELECT t.id, t.project_id AS projectId, t.title, t.description, t.status, t.priority,
+        DATE_FORMAT(t.start_date, '%Y-%m-%d') AS startDate, DATE_FORMAT(t.due_date, '%Y-%m-%d') AS dueDate,
+        t.completed_at AS completedAt, t.created_at AS createdAt, t.updated_at AS updatedAt,
+        GROUP_CONCAT(DISTINCT e.id ORDER BY e.id) AS assigneeIds,
+        GROUP_CONCAT(DISTINCT u.full_name ORDER BY e.id SEPARATOR ', ') AS assigneeNames
+      FROM tasks t
+      LEFT JOIN task_assignees ta ON ta.task_id=t.id
+      LEFT JOIN employees e ON e.id=ta.employee_id AND e.company_id=t.company_id
+      LEFT JOIN users u ON u.id=e.user_id AND u.company_id=e.company_id
+      WHERE t.project_id=? AND t.company_id=?
+      GROUP BY t.id ORDER BY t.id ASC`, [projectId, companyId]),
+    pool.execute<RowDataPacket[]>(`SELECT e.id, u.full_name AS name, e.designation, e.employee_code AS employeeCode,
+        d.name AS departmentName, CASE WHEN p.manager_id=e.id THEN 1 ELSE 0 END AS isManager
+      FROM project_members pm
+      JOIN projects p ON p.id=pm.project_id AND p.company_id=?
+      JOIN employees e ON e.id=pm.employee_id AND e.company_id=p.company_id
+      JOIN users u ON u.id=e.user_id AND u.company_id=e.company_id
+      LEFT JOIN departments d ON d.id=e.department_id AND d.company_id=e.company_id
+      WHERE pm.project_id=? ORDER BY isManager DESC, u.full_name ASC`, [companyId, projectId]),
+    pool.execute<RowDataPacket[]>(`SELECT m.id, m.name, DATE_FORMAT(m.due_date, '%Y-%m-%d') AS dueDate, m.status,
+        m.owner_id AS ownerId, u.full_name AS ownerName, m.completed_at AS completedAt
+      FROM milestones m
+      LEFT JOIN employees e ON e.id=m.owner_id AND e.company_id=m.company_id
+      LEFT JOIN users u ON u.id=e.user_id AND u.company_id=e.company_id
+      WHERE m.company_id=? AND m.project_id=? ORDER BY m.due_date IS NULL, m.due_date, m.id`, [companyId, projectId]),
+    pool.execute<RowDataPacket[]>(`SELECT r.id, r.title, r.description, r.category, r.probability, r.impact, r.severity,
+        DATE_FORMAT(r.due_date, '%Y-%m-%d') AS dueDate, r.status, r.mitigation, r.owner_id AS ownerId, u.full_name AS ownerName
+      FROM risks r
+      LEFT JOIN employees e ON e.id=r.owner_id AND e.company_id=r.company_id
+      LEFT JOIN users u ON u.id=e.user_id AND u.company_id=e.company_id
+      WHERE r.company_id=? AND r.project_id=? ORDER BY FIELD(r.status,'open','monitoring','mitigated','closed'), r.id DESC`, [companyId, projectId]),
+    pool.execute<RowDataPacket[]>(`SELECT i.id, i.title, i.description, i.resolution, i.priority, i.severity, i.status,
+        DATE_FORMAT(i.due_date, '%Y-%m-%d') AS dueDate, i.escalation_level AS escalationLevel, i.owner_id AS ownerId,
+        owner_user.full_name AS ownerName, reporter.full_name AS reporterName,
+        i.created_at AS createdAt, i.updated_at AS updatedAt, i.resolved_at AS resolvedAt
+      FROM issues i
+      LEFT JOIN employees oe ON oe.id=i.owner_id AND oe.company_id=i.company_id
+      LEFT JOIN users owner_user ON owner_user.id=oe.user_id AND owner_user.company_id=oe.company_id
+      LEFT JOIN users reporter ON reporter.id=i.reported_by AND reporter.company_id=i.company_id
+      WHERE i.company_id=? AND i.project_id=? ORDER BY FIELD(i.status,'open','in_progress','blocked','resolved','closed'), i.id DESC`, [companyId, projectId]),
+    pool.execute<RowDataPacket[]>(`SELECT f.id, f.original_name AS name, f.mime_type AS mimeType, f.byte_size AS byteSize,
+        f.current_version AS version, f.issue_id AS issueId, f.created_at AS createdAt, u.full_name AS uploadedBy
+      FROM secure_files f LEFT JOIN users u ON u.id=f.uploaded_by AND u.company_id=f.company_id
+      WHERE f.company_id=? AND f.project_id=? ORDER BY f.created_at DESC, f.id DESC`, [companyId, projectId]),
+  ]);
+
+  return {
+    tasks: taskRows.map((row) => {
+      const assigneeIds = row.assigneeIds ? String(row.assigneeIds).split(',').map(Number) : [];
+      return {
+        ...row, id: Number(row.id), projectId: Number(row.projectId), assigneeIds,
+        assigneeNames: row.assigneeNames ?? '',
+        isMine: employeeId !== null && assigneeIds.includes(employeeId),
+      };
+    }),
+    members: memberRows.map((row) => ({ ...row, id: Number(row.id), isManager: Boolean(Number(row.isManager)) })),
+    milestones: milestoneRows.map((row) => ({ ...row, id: Number(row.id), ownerId: row.ownerId == null ? null : Number(row.ownerId) })),
+    risks: riskRows.map((row) => ({ ...row, id: Number(row.id), ownerId: row.ownerId == null ? null : Number(row.ownerId) })),
+    issues: issueRows.map((row) => ({
+      ...row, id: Number(row.id), ownerId: row.ownerId == null ? null : Number(row.ownerId),
+      escalationLevel: numberOrZero(row.escalationLevel),
+    })),
+    files: fileRows.map((row) => ({
+      ...row, id: Number(row.id), byteSize: numberOrZero(row.byteSize), version: numberOrZero(row.version) || 1,
+      issueId: row.issueId == null ? null : Number(row.issueId),
+    })),
+  };
+}
+
 router.get('/', async (req, res, next) => {
   const company = readCompany(req, res); if (!company) return;
   const search = String(req.query.q ?? '').trim().slice(0, 120);
@@ -96,13 +167,13 @@ router.get('/:id', async (req, res, next) => {
     if (req.user?.role === 'employee') {
       const employeeId = await activeEmployeeId(req.user.id, company);
       if (!employeeId) return res.status(403).json({ error: 'Active employee profile required.' });
-      const [rows] = await pool.execute<RowDataPacket[]>(`SELECT p.id, p.project_code AS code, p.name, p.description, p.status, p.priority, p.start_date AS startDate, p.deadline, NULL AS budget, ANY_VALUE(c.id) AS clientId, ANY_VALUE(c.name) AS clientName, COUNT(DISTINCT t.id) AS taskCount, COUNT(DISTINCT CASE WHEN t.status='completed' THEN t.id END) AS completedTasks, (SELECT SUM(mt.status <> 'cancelled') FROM tasks mt JOIN task_assignees mta ON mta.task_id=mt.id WHERE mt.project_id=p.id AND mta.employee_id=?) AS myTaskCount, (SELECT COUNT(*) FROM tasks mt JOIN task_assignees mta ON mta.task_id=mt.id WHERE mt.project_id=p.id AND mta.employee_id=? AND mt.status='completed') AS myCompletedTasks, (SELECT COUNT(*) FROM tasks mt JOIN task_assignees mta ON mta.task_id=mt.id WHERE mt.project_id=p.id AND mta.employee_id=? AND mt.status NOT IN ('completed','cancelled')) AS myOpenTasks, (SELECT COUNT(*) FROM tasks mt JOIN task_assignees mta ON mta.task_id=mt.id WHERE mt.project_id=p.id AND mta.employee_id=? AND mt.status NOT IN ('completed','cancelled') AND mt.due_date IS NOT NULL AND mt.due_date < CURRENT_DATE) AS myOverdueTasks, (SELECT COUNT(*) FROM project_members pmc WHERE pmc.project_id=p.id) AS teamSize FROM projects p LEFT JOIN clients c ON c.id=p.client_id AND c.company_id=p.company_id LEFT JOIN tasks t ON t.project_id=p.id AND t.company_id=p.company_id WHERE p.id=? AND p.company_id=? GROUP BY p.id`, [employeeId, employeeId, employeeId, employeeId, id, company]);
+      const [rows] = await pool.execute<RowDataPacket[]>(`SELECT p.id, p.project_code AS code, p.name, p.description, p.status, p.priority, DATE_FORMAT(p.start_date, '%Y-%m-%d') AS startDate, DATE_FORMAT(p.deadline, '%Y-%m-%d') AS deadline, NULL AS budget, ANY_VALUE(c.id) AS clientId, ANY_VALUE(c.name) AS clientName, ANY_VALUE(c.contact_name) AS clientContactName, ANY_VALUE(mu.full_name) AS managerName, p.created_at AS createdAt, p.updated_at AS updatedAt, COUNT(DISTINCT t.id) AS taskCount, COUNT(DISTINCT CASE WHEN t.status='completed' THEN t.id END) AS completedTasks, (SELECT SUM(mt.status <> 'cancelled') FROM tasks mt JOIN task_assignees mta ON mta.task_id=mt.id WHERE mt.project_id=p.id AND mta.employee_id=?) AS myTaskCount, (SELECT COUNT(*) FROM tasks mt JOIN task_assignees mta ON mta.task_id=mt.id WHERE mt.project_id=p.id AND mta.employee_id=? AND mt.status='completed') AS myCompletedTasks, (SELECT COUNT(*) FROM tasks mt JOIN task_assignees mta ON mta.task_id=mt.id WHERE mt.project_id=p.id AND mta.employee_id=? AND mt.status NOT IN ('completed','cancelled')) AS myOpenTasks, (SELECT COUNT(*) FROM tasks mt JOIN task_assignees mta ON mta.task_id=mt.id WHERE mt.project_id=p.id AND mta.employee_id=? AND mt.status NOT IN ('completed','cancelled') AND mt.due_date IS NOT NULL AND mt.due_date < CURRENT_DATE) AS myOverdueTasks, (SELECT COUNT(*) FROM project_members pmc WHERE pmc.project_id=p.id) AS teamSize FROM projects p LEFT JOIN clients c ON c.id=p.client_id AND c.company_id=p.company_id LEFT JOIN employees mgr ON mgr.id=p.manager_id AND mgr.company_id=p.company_id LEFT JOIN users mu ON mu.id=mgr.user_id AND mu.company_id=mgr.company_id LEFT JOIN tasks t ON t.project_id=p.id AND t.company_id=p.company_id WHERE p.id=? AND p.company_id=? GROUP BY p.id`, [employeeId, employeeId, employeeId, employeeId, id, company]);
       if (!rows[0]) return res.status(404).json({ error: 'Project not found.' });
-      return res.json({ data: employeeProjectDto(rows[0]) });
+      return res.json({ data: { ...employeeProjectDto(rows[0]), ...(await projectRelations(id, company, employeeId)) } });
     }
-    const [rows] = await pool.execute<RowDataPacket[]>(`SELECT p.id, p.project_code AS code, p.name, p.description, p.status, p.priority, p.start_date AS startDate, p.deadline, p.budget, ANY_VALUE(c.id) AS clientId, ANY_VALUE(c.name) AS clientName, COUNT(DISTINCT t.id) AS taskCount, COUNT(DISTINCT CASE WHEN t.status='completed' THEN t.id END) AS completedTasks FROM projects p LEFT JOIN clients c ON c.id=p.client_id AND c.company_id=p.company_id LEFT JOIN tasks t ON t.project_id=p.id AND t.company_id=p.company_id WHERE p.id=? AND p.company_id=? GROUP BY p.id`, [id, company]);
+    const [rows] = await pool.execute<RowDataPacket[]>(`SELECT p.id, p.project_code AS code, p.name, p.description, p.status, p.priority, DATE_FORMAT(p.start_date, '%Y-%m-%d') AS startDate, DATE_FORMAT(p.deadline, '%Y-%m-%d') AS deadline, p.budget, ANY_VALUE(c.id) AS clientId, ANY_VALUE(c.name) AS clientName, ANY_VALUE(c.contact_name) AS clientContactName, ANY_VALUE(mu.full_name) AS managerName, p.created_at AS createdAt, p.updated_at AS updatedAt, COUNT(DISTINCT t.id) AS taskCount, COUNT(DISTINCT CASE WHEN t.status='completed' THEN t.id END) AS completedTasks, (SELECT COUNT(*) FROM project_members pmc WHERE pmc.project_id=p.id) AS teamSize FROM projects p LEFT JOIN clients c ON c.id=p.client_id AND c.company_id=p.company_id LEFT JOIN employees mgr ON mgr.id=p.manager_id AND mgr.company_id=p.company_id LEFT JOIN users mu ON mu.id=mgr.user_id AND mu.company_id=mgr.company_id LEFT JOIN tasks t ON t.project_id=p.id AND t.company_id=p.company_id WHERE p.id=? AND p.company_id=? GROUP BY p.id`, [id, company]);
     if (!rows[0]) return res.status(404).json({ error: 'Project not found.' });
-    return res.json({ data: { ...rows[0], taskCount: numberOrZero(rows[0].taskCount), completedTasks: numberOrZero(rows[0].completedTasks), progress: progressOf(rows[0].completedTasks, rows[0].taskCount) } });
+    return res.json({ data: { ...rows[0], taskCount: numberOrZero(rows[0].taskCount), completedTasks: numberOrZero(rows[0].completedTasks), teamSize: numberOrZero(rows[0].teamSize), progress: progressOf(rows[0].completedTasks, rows[0].taskCount), ...(await projectRelations(id, company, null)) } });
   } catch (error) { return next(error); }
 });
 
