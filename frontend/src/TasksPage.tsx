@@ -7,7 +7,7 @@ type ProjectOption = { id: number; name: string; status: string };
 type EmployeeOption = { id: number; fullName: string; employmentStatus: string };
 const taskStatuses: Task['status'][] = ['backlog', 'todo', 'in_progress', 'under_review', 'on_hold', 'completed', 'cancelled'];
 
-export default function TasksPage({ apiBase, signedIn, role = '', employeeMode = false, onSignIn }: { apiBase?: string; signedIn: boolean; role?: string; employeeMode?: boolean; onSignIn: () => void }) {
+export default function TasksPage({ apiBase, signedIn, role = '', employeeMode = false, onSignIn, searchSeed }: { apiBase?: string; signedIn: boolean; role?: string; employeeMode?: boolean; onSignIn: () => void; searchSeed?: { query: string; nonce: number } | null }) {
   const canCreate = !employeeMode && ['company_admin', 'project_manager', 'team_leader'].includes(role);
   const canRecur = role === 'company_admin';
   const [tasks, setTasks] = useState<Task[]>([]); const [projects, setProjects] = useState<ProjectOption[]>([]); const [employees, setEmployees] = useState<EmployeeOption[]>([]);
@@ -44,6 +44,7 @@ export default function TasksPage({ apiBase, signedIn, role = '', employeeMode =
     catch (caught) { setError(caught instanceof Error ? caught.message : 'Could not load tasks.'); } finally { setLoading(false); }
   }
   useEffect(() => { void load(); }, [apiBase, signedIn]);
+  useEffect(() => { if (searchSeed) { setFilter('all'); setSearch(searchSeed.query); } }, [searchSeed]);
   const visible = useMemo(() => (tasks.filter((task) => (filter === 'all' || (filter === 'open' ? !['completed', 'cancelled'].includes(task.status) : task.status === filter)) && `${task.title} ${task.projectName} ${task.assigneeNames}`.toLowerCase().includes(search.toLowerCase()))).slice().sort((a, b) => a.id - b.id), [tasks, filter, search]);
   async function changeStatus(task: Task, status: Task['status']) {
     if (!apiBase || !signedIn) { setError('Sign in to update live task status.'); return; }

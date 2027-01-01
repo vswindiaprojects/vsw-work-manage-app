@@ -1,6 +1,6 @@
  'use client';
 
-import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity, Bell, BriefcaseBusiness, CalendarDays,
   Check, CheckCircle2, ChevronDown, ChevronRight, CircleAlert, CircleCheck, Clock3, Command, CreditCard,
@@ -34,6 +34,8 @@ import StrategicPlanningPage from './StrategicPlanningPage';
 import TemplatesPage from './TemplatesPage';
 import CrossTeamPage from './CrossTeamPage';
 import ApprovalsPage from './ApprovalsPage';
+import ProjectDetailDialog from './ProjectDetailDialog';
+import EmployeeProjectsDialog from './EmployeeProjectsDialog';
 
 const ActivityChart = lazy(() => import('./ActivityChart'));
 
@@ -43,12 +45,23 @@ type Summary = {
   projectTrend: { month: string; projects: number; tasks: number }[];
   dailyTrend: { month: string; projects: number; tasks: number }[];
   projectCumulative: { month: string; projects: number; tasks: number }[];
-  tasks: { id: number; title: string; project: string; assignee: string; initials: string; color: string; due: string; priority: string; status: string }[];
+  tasks: { id: number; projectId: number; title: string; project: string; assignee: string; initials: string; color: string; due: string; priority: string; status: string; statusKey: string }[];
   workload: { name: string; initials: string; role: string; done: number; total: number; color: string }[];
 };
 type AppUser = { id: number; companyId: number | null; email: string; name: string; role: 'super_admin' | 'company_admin' | 'project_manager' | 'team_leader' | 'employee' | 'client' };
 type AuthMode = 'login' | 'register' | 'forgot' | 'activate' | 'reset';
 type Notification = { id: number; kind: string; title: string; body: string; entityType: string | null; entityId: number | null; readAt: string | null; createdAt: string };
+type SearchTaskResult = { id: number; projectId: number; title: string; projectName?: string; status: string; priority?: string; assigneeNames?: string };
+type SearchProjectResult = { id: number; code?: string; name: string; status?: string; clientName?: string };
+type SearchPersonResult = { id: number; fullName: string; employeeCode?: string; designation?: string; department?: string };
+type SearchClientResult = { id: number; name: string; contactName?: string };
+type GlobalSearchResults = { tasks: SearchTaskResult[]; projects: SearchProjectResult[]; people: SearchPersonResult[]; clients: SearchClientResult[] };
+const emptySearchResults: GlobalSearchResults = { tasks: [], projects: [], people: [], clients: [] };
+const taskStatusLabels: Record<string, string> = { backlog: 'Backlog', todo: 'To do', in_progress: 'In progress', under_review: 'Under review', on_hold: 'On hold', completed: 'Completed', cancelled: 'Cancelled' };
+const searchSectionStyle = { padding: '8px 14px 4px', fontSize: 8, letterSpacing: '.5px', textTransform: 'uppercase' as const, color: '#a0a1ae', fontWeight: 700 };
+const searchItemStyle = { display: 'flex', alignItems: 'center', gap: 9, width: '100%', padding: '9px 14px', border: 0, background: 'transparent', cursor: 'pointer', textAlign: 'left' as const, color: '#38394b' };
+const searchIconStyle = { width: 27, height: 27, display: 'grid', placeItems: 'center', flex: 'none', borderRadius: 7, background: '#f0efff', color: '#6258e8' };
+const menuItemStyle = { display: 'flex', alignItems: 'center', gap: 8, width: '100%', border: 0, background: 'transparent', color: '#38394b', fontSize: 10, padding: '8px 10px', borderRadius: 6, cursor: 'pointer', textAlign: 'left' as const };
 
 const nav = [
   { label: 'Overview', icon: LayoutDashboard, group: 'WORKSPACE' },
@@ -109,12 +122,27 @@ function App({ portal }: { portal?: 'admin' | 'super-admin' }) {
   const [trendRange, setTrendRange] = useState<'year' | 'month' | 'projects'>('projects');
   const [user, setUser] = useState<AppUser | null>(() => { try { return JSON.parse(localStorage.getItem('worksphere_user') ?? 'null') as AppUser | null; } catch { return null; } });
   const [search, setSearch] = useState('');
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchLoading, setSearchLoading] = useState(false);
+  const [searchResults, setSearchResults] = useState<GlobalSearchResults>(emptySearchResults);
+  const [searchError, setSearchError] = useState('');
+  const searchWrapRef = useRef<HTMLDivElement | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const [taskMenu, setTaskMenu] = useState<{ taskId: number; top: number; left: number } | null>(null);
+  const [taskBusyId, setTaskBusyId] = useState<number | null>(null);
+  const [taskNotice, setTaskNotice] = useState('');
+  const [taskError, setTaskError] = useState('');
+  const [projectDetailId, setProjectDetailId] = useState<number | null>(null);
+  const [employeeProjects, setEmployeeProjects] = useState<{ id: number; name: string } | null>(null);
+  const [taskSearchSeed, setTaskSearchSeed] = useState<{ query: string; nonce: number } | null>(null);
+  const [clientSearchSeed, setClientSearchSeed] = useState<{ query: string; nonce: number } | null>(null);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [showLogin, setShowLogin] = useState(() => new URLSearchParams(location.search).has('activate') || new URLSearchParams(location.search).has('reset'));
   const [authMode, setAuthMode] = useState<AuthMode>(() => new URLSearchParams(location.search).has('activate') ? 'activate' : new URLSearchParams(location.search).has('reset') ? 'reset' : 'login');
   const [authToken] = useState(() => new URLSearchParams(location.search).get('activate') ?? new URLSearchParams(location.search).get('reset') ?? '');
   const [notifications, setNotifications] = useState<Notification[]>([]); const [unreadCount, setUnreadCount] = useState(0); const [notificationsOpen, setNotificationsOpen] = useState(false);
   const apiBase = process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, '');
+  const role = user?.role ?? '';
 
   useEffect(() => {
     if (!apiBase) return;
@@ -234,6 +262,103 @@ function App({ portal }: { portal?: 'admin' | 'super-admin' }) {
       .catch(() => setPortalData(null));
   }, [apiBase, connected, user?.role]);
 
+  useEffect(() => {
+    const query = search.trim();
+    if (!query || !searchOpen || !connected || !apiBase) {
+      setSearchResults(emptySearchResults); setSearchLoading(false); setSearchError('');
+      return;
+    }
+    let cancelled = false;
+    setSearchLoading(true); setSearchError('');
+    const timer = window.setTimeout(() => {
+      (async () => {
+        const jsonOrEmpty = async (url: string) => {
+          try {
+            const response = await fetch(url);
+            if (!response.ok) return { data: [] };
+            return await response.json();
+          } catch { return { data: [] }; }
+        };
+        const taskRequest = jsonOrEmpty(`${apiBase}/api/tasks?q=${encodeURIComponent(query)}`);
+        const projectRequest = jsonOrEmpty(`${apiBase}/api/projects?q=${encodeURIComponent(query)}`);
+        const peopleRequest = ['company_admin', 'project_manager', 'team_leader'].includes(role)
+          ? jsonOrEmpty(`${apiBase}/api/employees?q=${encodeURIComponent(query)}`) : Promise.resolve({ data: [] });
+        const clientRequest = role === 'company_admin'
+          ? jsonOrEmpty(`${apiBase}/api/clients?q=${encodeURIComponent(query)}`) : Promise.resolve({ data: [] });
+        const [taskResult, projectResult, peopleResult, clientResult] = await Promise.all([taskRequest, projectRequest, peopleRequest, clientRequest]);
+        if (cancelled) return;
+        setSearchResults({
+          tasks: Array.isArray(taskResult.data) ? taskResult.data : [],
+          projects: Array.isArray(projectResult.data) ? projectResult.data : [],
+          people: Array.isArray(peopleResult.data) ? peopleResult.data : [],
+          clients: Array.isArray(clientResult.data) ? clientResult.data : [],
+        });
+        setSearchLoading(false);
+      })().catch(() => { if (!cancelled) { setSearchLoading(false); setSearchError('Search is unavailable right now.'); } });
+    }, 220);
+    return () => { cancelled = true; window.clearTimeout(timer); };
+  }, [search, searchOpen, connected, apiBase, role]);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        searchInputRef.current?.focus();
+        setSearchOpen(true);
+      } else if (event.key === 'Escape') {
+        setSearchOpen(false);
+        setTaskMenu(null);
+      }
+    };
+    const onWindowClick = (event: MouseEvent) => {
+      if (searchWrapRef.current && !searchWrapRef.current.contains(event.target as Node)) setSearchOpen(false);
+      setTaskMenu(null);
+    };
+    const onScroll = () => setTaskMenu(null);
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('click', onWindowClick);
+    window.addEventListener('scroll', onScroll, true);
+    window.addEventListener('resize', onScroll);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('click', onWindowClick);
+      window.removeEventListener('scroll', onScroll, true);
+      window.removeEventListener('resize', onScroll);
+    };
+  }, []);
+
+  function closeSearch() {
+    setSearch(''); setSearchOpen(false); setSearchResults(emptySearchResults); setSearchLoading(false); setSearchError('');
+  }
+
+  async function updateTaskStatus(task: Summary['tasks'][number], status: string) {
+    if (!apiBase || !token()) { setTaskError('Sign in again to update task status.'); return; }
+    setTaskBusyId(task.id); setTaskError(''); setTaskNotice('');
+    try {
+      const response = await fetch(`${apiBase}/api/tasks/${task.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status }),
+      });
+      const result = await response.json().catch(() => null);
+      if (!response.ok) throw new Error(result?.error ?? 'Could not update task status.');
+      setTaskMenu(null);
+      setTaskNotice(`Task updated: ${task.title} → ${taskStatusLabels[status] ?? status}.`);
+      const fresh = await fetch(`${apiBase}/api/dashboard/summary`).catch(() => null);
+      if (fresh?.ok) {
+        const dashboard = await fresh.json();
+        if (dashboard?.data) {
+          setSummary(dashboard.data);
+          try { localStorage.setItem('worksphere_summary_cache', JSON.stringify(dashboard.data)); } catch { /* ignore */ }
+        }
+      } else {
+        setSummary((current) => ({ ...current, tasks: current.tasks.map((item) => item.id === task.id ? { ...item, status: taskStatusLabels[status] ?? status, statusKey: status } : item) }));
+      }
+    } catch (caught) {
+      setTaskError(caught instanceof Error ? caught.message : 'Could not update task status.');
+    } finally { setTaskBusyId(null); }
+  }
+
   async function openNotification(notification: Notification) {
     if (apiBase && token() && !notification.readAt) {
       await fetch(`${apiBase}/api/notifications/${notification.id}/read`, { method: 'PATCH', headers: { Authorization: `Bearer ${token()}` } });
@@ -301,7 +426,13 @@ function App({ portal }: { portal?: 'admin' | 'super-admin' }) {
 
   const filteredTasks = useMemo(() => summary.tasks.filter((task) =>
     `${task.title} ${task.project} ${task.assignee}`.toLowerCase().includes(search.toLowerCase())), [search, summary.tasks]);
-  const role = user?.role ?? '';
+  const searchQuery = search.trim();
+  const matchedPages = searchQuery ? visibleNav.filter((item) => item.label.toLowerCase().includes(searchQuery.toLowerCase())).slice(0, 5) : [];
+  const visibleSearchTasks = searchResults.tasks.slice(0, 5);
+  const visibleSearchProjects = searchResults.projects.slice(0, 5);
+  const visibleSearchPeople = searchResults.people.slice(0, 5);
+  const visibleSearchClients = searchResults.clients.slice(0, 5);
+  const searchHasResults = matchedPages.length + visibleSearchTasks.length + visibleSearchProjects.length + visibleSearchPeople.length + visibleSearchClients.length > 0;
 
   function completeAuthentication(data: Summary, nextUser: AppUser) {
     setSummary(data); setSummaryLoaded(nextUser.role === 'company_admin'); setUser(nextUser); setConnected(true); setPortalData(null);
@@ -326,7 +457,49 @@ function App({ portal }: { portal?: 'admin' | 'super-admin' }) {
       {mobileOpen && <button className="scrim" onClick={() => setMobileOpen(false)} aria-label="Close navigation" />}
 
       <main className="main-area">
-        <header className="topbar"><div className="top-left"><button className="icon-button mobile-menu" onClick={() => setMobileOpen(true)} aria-label="Open menu"><Menu size={20} /></button><div className="breadcrumbs">Workspace <ChevronRight size={14} /> <strong>{active}</strong></div></div><div className="top-actions"><label className="global-search"><Search size={16} /><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search anything..." /><kbd>⌘ K</kbd></label><div className="notification-wrap"><button className="icon-button notification-button" aria-label="Notifications" onClick={() => setNotificationsOpen((open) => !open)}><Bell size={18} />{unreadCount > 0 && <i />}</button>{notificationsOpen && <div className="notification-popover"><div className="notification-heading"><strong>Notifications</strong><button onClick={() => void markAllRead()}>Mark all read</button></div>{notifications.length ? notifications.map((notification) => <button className={`notification-item ${notification.readAt ? '' : 'notification-unread'}`} key={notification.id} onClick={() => void openNotification(notification)}><span className="notification-dot" /><span><strong>{notification.title}</strong><small>{notification.body || notification.kind.replaceAll('_', ' ')}</small><time>{new Date(notification.createdAt).toLocaleString()}</time></span></button>) : <div className="notification-empty">You’re all caught up.</div>}</div>}</div><div className="avatar avatar-indigo top-avatar">{user?.name.split(/\s+/).map((part) => part[0]).slice(0, 2).join('') ?? '—'}</div></div></header>
+        <header className="topbar"><div className="top-left"><button className="icon-button mobile-menu" onClick={() => setMobileOpen(true)} aria-label="Open menu"><Menu size={20} /></button><div className="breadcrumbs">Workspace <ChevronRight size={14} /> <strong>{active}</strong></div></div><div className="top-actions"><div className="global-search-wrap" ref={searchWrapRef} style={{ position: 'relative' }}>
+            <label className="global-search"><Search size={16} /><input ref={searchInputRef} value={search} onChange={(e) => { setSearch(e.target.value); setSearchOpen(true); }} onFocus={() => { if (search.trim()) setSearchOpen(true); }} placeholder="Search anything..." aria-label="Search workspace" /><kbd>⌘ K</kbd></label>
+            {searchOpen && searchQuery && <div className="global-search-results" style={{ position: 'absolute', zIndex: 75, top: 'calc(100% + 8px)', right: 0, width: 'min(430px, calc(100vw - 28px))', maxHeight: 'min(72vh, 500px)', overflowY: 'auto', background: '#fff', border: '1px solid #eeeef4', borderRadius: 10, boxShadow: '0 14px 38px #25244b20', padding: '6px 0' }}>
+              {searchLoading && <div style={{ padding: '12px 14px', fontSize: 10, color: '#8d8e9c' }}>Searching workspace…</div>}
+              {!searchLoading && searchError && <div style={{ padding: '12px 14px', fontSize: 10, color: '#b65c45' }}>{searchError}</div>}
+              {matchedPages.length > 0 && <div>
+                <div style={searchSectionStyle}>Pages</div>
+                {matchedPages.map((item) => <button key={item.label} type="button" onClick={() => { setActive(item.label); closeSearch(); }} style={searchItemStyle}>
+                  <span style={searchIconStyle}><item.icon size={14} /></span>
+                  <span style={{ minWidth: 0 }}><strong style={{ display: 'block', fontSize: 10, color: '#38394b' }}>{item.label}</strong><small style={{ display: 'block', marginTop: 2, fontSize: 9, color: '#999aa8' }}>Open page</small></span>
+                </button>)}
+              </div>}
+              {visibleSearchTasks.length > 0 && <div>
+                <div style={searchSectionStyle}>Tasks</div>
+                {visibleSearchTasks.map((item) => <button key={`task-${item.id}`} type="button" onClick={() => { setTaskSearchSeed({ query: item.title, nonce: Date.now() }); setActive('My tasks'); closeSearch(); }} style={searchItemStyle}>
+                  <span style={searchIconStyle}><CircleCheck size={14} /></span>
+                  <span style={{ minWidth: 0 }}><strong style={{ display: 'block', fontSize: 10, color: '#38394b' }}>{item.title}</strong><small style={{ display: 'block', marginTop: 2, fontSize: 9, color: '#999aa8' }}>{item.projectName || 'Task'} · {taskStatusLabels[item.status] ?? item.status.replaceAll('_', ' ')}{item.assigneeNames ? ` · ${item.assigneeNames}` : ''}</small></span>
+                </button>)}
+              </div>}
+              {visibleSearchProjects.length > 0 && <div>
+                <div style={searchSectionStyle}>Projects</div>
+                {visibleSearchProjects.map((item) => <button key={`project-${item.id}`} type="button" onClick={() => { setProjectDetailId(item.id); closeSearch(); }} style={searchItemStyle}>
+                  <span style={searchIconStyle}><FolderKanban size={14} /></span>
+                  <span style={{ minWidth: 0 }}><strong style={{ display: 'block', fontSize: 10, color: '#38394b' }}>{item.name}</strong><small style={{ display: 'block', marginTop: 2, fontSize: 9, color: '#999aa8' }}>{item.code ? `${item.code} · ` : ''}{item.clientName || 'Project'}{item.status ? ` · ${item.status.replaceAll('_', ' ')}` : ''}</small></span>
+                </button>)}
+              </div>}
+              {visibleSearchPeople.length > 0 && <div>
+                <div style={searchSectionStyle}>People</div>
+                {visibleSearchPeople.map((item) => <button key={`person-${item.id}`} type="button" onClick={() => { setEmployeeProjects({ id: item.id, name: item.fullName }); closeSearch(); }} style={searchItemStyle}>
+                  <span style={searchIconStyle}><Users size={14} /></span>
+                  <span style={{ minWidth: 0 }}><strong style={{ display: 'block', fontSize: 10, color: '#38394b' }}>{item.fullName}</strong><small style={{ display: 'block', marginTop: 2, fontSize: 9, color: '#999aa8' }}>{[item.designation, item.department, item.employeeCode].filter(Boolean).join(' · ') || 'Team member'}</small></span>
+                </button>)}
+              </div>}
+              {visibleSearchClients.length > 0 && <div>
+                <div style={searchSectionStyle}>Clients</div>
+                {visibleSearchClients.map((item) => <button key={`client-${item.id}`} type="button" onClick={() => { setClientSearchSeed({ query: item.name, nonce: Date.now() }); setActive('Clients'); closeSearch(); }} style={searchItemStyle}>
+                  <span style={searchIconStyle}><BriefcaseBusiness size={14} /></span>
+                  <span style={{ minWidth: 0 }}><strong style={{ display: 'block', fontSize: 10, color: '#38394b' }}>{item.name}</strong><small style={{ display: 'block', marginTop: 2, fontSize: 9, color: '#999aa8' }}>{item.contactName || 'Client'}</small></span>
+                </button>)}
+              </div>}
+              {!searchLoading && !searchError && !searchHasResults && <div style={{ padding: '12px 14px', fontSize: 10, color: '#8d8e9c' }}>{connected ? `No results for “${searchQuery}”.` : 'Sign in to search tasks, projects, people and clients.'}</div>}
+            </div>}
+          </div><div className="notification-wrap"><button className="icon-button notification-button" aria-label="Notifications" onClick={() => setNotificationsOpen((open) => !open)}><Bell size={18} />{unreadCount > 0 && <i />}</button>{notificationsOpen && <div className="notification-popover"><div className="notification-heading"><strong>Notifications</strong><button onClick={() => void markAllRead()}>Mark all read</button></div>{notifications.length ? notifications.map((notification) => <button className={`notification-item ${notification.readAt ? '' : 'notification-unread'}`} key={notification.id} onClick={() => void openNotification(notification)}><span className="notification-dot" /><span><strong>{notification.title}</strong><small>{notification.body || notification.kind.replaceAll('_', ' ')}</small><time>{new Date(notification.createdAt).toLocaleString()}</time></span></button>) : <div className="notification-empty">You’re all caught up.</div>}</div>}</div><div className="avatar avatar-indigo top-avatar">{user?.name.split(/\s+/).map((part) => part[0]).slice(0, 2).join('') ?? '—'}</div></div></header>
 
         <div className="content-wrap">
           <div className="page-heading"><div><div className="eyebrow">{active === 'Overview' ? formatDate.format(new Date()) : 'WORKSPACE'}</div><h1>{active === 'Overview' ? <>{user ? `Good morning, ${user.name.split(' ')[0]}` : 'Welcome to WorkSphere'} <span className="wave">✦</span></> : active}</h1><p>{active === 'Overview' ? 'Here’s what’s happening across your workspace today.' : `Manage ${active.toLowerCase()} across your workspace.`}</p></div>{active === 'Overview' && <button className="primary-button" onClick={() => setActive('Projects')}><Plus size={17} /> Create new <ChevronDown size={14} /></button>}</div>
@@ -339,7 +512,7 @@ function App({ portal }: { portal?: 'admin' | 'super-admin' }) {
 
           <section className="dashboard-grid"><article className="panel progress-panel"><div className="panel-heading"><div><h2>Project activity</h2><p>Tasks completed across your workspace</p></div><div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}><select className="select-button" aria-label="Project activity range" value={trendRange} onChange={(e) => setTrendRange(e.target.value as 'year' | 'month' | 'projects')} style={{ cursor: 'pointer', paddingRight: 10 }}><option value="projects">By project (ascending)</option><option value="year">This year</option><option value="month">This month (daily)</option></select><a href="/project-activity-graph.html" style={{ fontSize: 11, color: '#5b50e8', textDecoration: 'none', fontWeight: 600 }}>Full page ?</a></div></div><div className="chart-wrap" style={{ height: 'auto', margin: '0' }}><Suspense fallback={<div className="chart-loading">Loading chart…</div>}><ActivityChart data={trendRange === 'projects' ? summary.projectCumulative : trendRange === 'year' ? summary.projectTrend : summary.dailyTrend} connected={connected} cumulative={trendRange === 'projects'} /></Suspense></div></article>
 
-            <article className="panel attendance-panel"><div className="panel-heading"><div><h2>Today’s attendance</h2><p>Employee check-in overview</p></div><button className="more-button" aria-label="More attendance options"><MoreHorizontal size={19} /></button></div><div className="attendance-total"><div className="attendance-ring"><div><strong>{summary.attendanceRate}%</strong><small>attendance</small></div></div><div className="attendance-count"><span><i className="legend-dot indigo-dot" />Present <strong>{summary.presentToday}</strong></span><span><i className="legend-dot gray-dot" />Not checked in <strong>{Math.max(0, summary.employees - summary.presentToday)}</strong></span></div></div><div className="attendance-foot"><span><Clock3 size={15} />Live attendance records</span><button onClick={() => setActive('Attendance')}>View attendance <ChevronRight size={14} /></button></div><QuickAttendance apiBase={apiBase} signedIn={connected} onCounts={(presentToday, attendanceRate) => setSummary((current) => { const next = { ...current, presentToday, attendanceRate }; try { localStorage.setItem('worksphere_summary_cache', JSON.stringify(next)); } catch { /* ignore */ } return next; })} /></article>
+            <article className="panel attendance-panel"><div className="panel-heading"><div><h2>Today’s attendance</h2><p>Employee check-in overview</p></div><button className="more-button" aria-label="More attendance options" onClick={() => setActive('Attendance')}><MoreHorizontal size={19} /></button></div><div className="attendance-total"><div className="attendance-ring"><div><strong>{summary.attendanceRate}%</strong><small>attendance</small></div></div><div className="attendance-count"><span><i className="legend-dot indigo-dot" />Present <strong>{summary.presentToday}</strong></span><span><i className="legend-dot gray-dot" />Not checked in <strong>{Math.max(0, summary.employees - summary.presentToday)}</strong></span></div></div><div className="attendance-foot"><span><Clock3 size={15} />Live attendance records</span><button onClick={() => setActive('Attendance')}>View attendance <ChevronRight size={14} /></button></div><QuickAttendance apiBase={apiBase} signedIn={connected} onCounts={(presentToday, attendanceRate) => setSummary((current) => { const next = { ...current, presentToday, attendanceRate }; try { localStorage.setItem('worksphere_summary_cache', JSON.stringify(next)); } catch { /* ignore */ } return next; })} /></article>
           </section>
 
           <section className="stats-grid">
@@ -349,16 +522,18 @@ function App({ portal }: { portal?: 'admin' | 'super-admin' }) {
             <StatCard icon={<CircleCheck size={17} />} label="Tasks to complete" value={summary.pendingTasks} foot={`${summary.overdueTasks} overdue`} tone="peach-tint" />
           </section>
 
-          <section className="lower-grid"><article className="panel task-panel"><div className="panel-heading task-heading"><div><h2>Tasks that need attention</h2><p>Your team’s latest tasks and updates</p></div><div className="task-controls"><button className="select-button">All projects <ChevronDown size={14} /></button><button className="text-action" onClick={() => setActive('My tasks')}>View all <ChevronRight size={14} /></button></div></div><div className="task-table-wrap"><table className="task-table"><thead><tr><th>Task</th><th>Assignee</th><th>Due date</th><th>Priority</th><th>Status</th><th /></tr></thead><tbody>{filteredTasks.map((task) => <tr key={task.id}><td><div className="task-name"><span className="task-check"><Check size={12} /></span><span><strong>{task.title}</strong><small>{task.project}</small></span></div></td><td><div className="assignee"><div className={`avatar avatar-${task.color}`}>{task.initials}</div>{task.assignee}</div></td><td className={task.due === 'Today' ? 'due-today' : ''}>{task.due}</td><td><span className={`priority priority-${task.priority.toLowerCase()}`}><i />{task.priority}</span></td><td><span className={`status status-${task.status.toLowerCase().replace(' ', '-')}`}>{task.status}</span></td><td><button className="row-more" aria-label="Task options"><MoreHorizontal size={17} /></button></td></tr>)}</tbody></table>{filteredTasks.length === 0 && <div className="empty-state"><Search size={19} /><strong>No tasks found</strong><span>Try another search term.</span></div>}</div></article>
+          {(taskError || taskNotice) && <div className={taskError ? 'client-error' : 'client-notice'} style={{ margin: '0 0 12px' }}>{taskError || taskNotice}<button type="button" onClick={() => { setTaskError(''); setTaskNotice(''); }} aria-label="Dismiss"><X size={14} /></button></div>}
 
-            <article className="panel workload-panel"><div className="panel-heading"><div><h2>Team workload</h2><p>Tasks assigned this week</p></div><button className="more-button" aria-label="More workload options"><MoreHorizontal size={19} /></button></div><div className="workload-list">{summary.workload.map((person) => <div className="workload-row" key={person.name}><div className={`avatar avatar-${person.color}`}>{person.initials}</div><div className="workload-info"><div className="workload-label"><span><strong>{person.name}</strong><small>{person.role}</small></span><b>{person.done}/{person.total}</b></div><div className="progress-track"><i style={{ width: `${(person.done / person.total) * 100}%` }} /></div></div></div>)}</div><button className="workload-link" onClick={() => setActive('People')}>See team workload <ChevronRight size={14} /></button></article></section>
+          <section className="lower-grid"><article className="panel task-panel"><div className="panel-heading task-heading"><div><h2>Tasks that need attention</h2><p>Your team’s latest tasks and updates</p></div><div className="task-controls"><button className="select-button">All projects <ChevronDown size={14} /></button><button className="text-action" onClick={() => setActive('My tasks')}>View all <ChevronRight size={14} /></button></div></div><div className="task-table-wrap"><table className="task-table"><thead><tr><th>Task</th><th>Assignee</th><th>Due date</th><th>Priority</th><th>Status</th><th /></tr></thead><tbody>{filteredTasks.map((task) => <tr key={task.id}><td><div className="task-name"><span className="task-check"><Check size={12} /></span><span><strong>{task.title}</strong><small>{task.project}</small></span></div></td><td><div className="assignee"><div className={`avatar avatar-${task.color}`}>{task.initials}</div>{task.assignee}</div></td><td className={task.due === 'Today' ? 'due-today' : ''}>{task.due}</td><td><span className={`priority priority-${task.priority.toLowerCase()}`}><i />{task.priority}</span></td><td><span className={`status status-${task.status.toLowerCase().replace(' ', '-')}`}>{task.status}</span></td><td><button className="row-more" aria-label={`Task options for ${task.title}`} aria-haspopup="menu" aria-expanded={taskMenu?.taskId === task.id} onClick={(event) => { event.stopPropagation(); const rect = event.currentTarget.getBoundingClientRect(); setTaskMenu(taskMenu?.taskId === task.id ? null : { taskId: task.id, top: Math.max(8, Math.min(window.innerHeight - 330, rect.bottom + 6)), left: Math.max(8, Math.min(window.innerWidth - 228, rect.right - 210)) }); }}><MoreHorizontal size={17} /></button></td></tr>)}</tbody></table>{filteredTasks.length === 0 && <div className="empty-state"><Search size={19} /><strong>No tasks found</strong><span>Try another search term.</span></div>}</div></article>
+
+            <article className="panel workload-panel"><div className="panel-heading"><div><h2>Team workload</h2><p>Tasks assigned this week</p></div><button className="more-button" aria-label="More workload options" onClick={() => setActive('People')}><MoreHorizontal size={19} /></button></div><div className="workload-list">{summary.workload.map((person) => <div className="workload-row" key={person.name}><div className={`avatar avatar-${person.color}`}>{person.initials}</div><div className="workload-info"><div className="workload-label"><span><strong>{person.name}</strong><small>{person.role}</small></span><b>{person.done}/{person.total}</b></div><div className="progress-track"><i style={{ width: `${(person.done / person.total) * 100}%` }} /></div></div></div>)}</div><button className="workload-link" onClick={() => setActive('People')}>See team workload <ChevronRight size={14} /></button></article></section>
 
           <footer className="page-footer"><span><span className="footer-dot" />Live database records</span><span>Dashboard data loaded</span></footer>
           </> : <section className="module-placeholder panel"><div className="module-icon">{connected ? <CircleAlert size={20} /> : <Sparkles size={20} />}</div><h2>{connected ? 'Loading live workspace data?' : 'Sign in to view live Project activity'}</h2><p>{connected ? 'Reconnecting to the live workspace API. The chart will appear automatically.' : 'Sign in with your WorkSphere account to load real workspace data and the animated Project activity graph.'}</p>{connected ? <button className="primary-button" onClick={() => window.location.reload()}>Retry <ChevronRight size={14} /></button> : <button className="primary-button" onClick={() => setShowLogin(true)}>Sign in <ChevronRight size={14} /></button>}</section>}
           </> :
           active === 'Features' ? <FeaturesPage available={visibleNav.map((item) => item.label)} onNavigate={setActive} /> :
           user?.role === 'super_admin' && ['Users', 'Admins', 'Projects', 'Roles & permissions', 'System settings', 'Audit logs', 'Global reports', 'Notifications'].includes(active) ? <SuperAdminPage apiBase={apiBase} section={active} userId={user.id} /> :
-          active === 'Clients' && role === 'company_admin' ? <ClientsPage apiBase={apiBase} signedIn={connected} role={role} onSignIn={() => setShowLogin(true)} /> :
+          active === 'Clients' && role === 'company_admin' ? <ClientsPage apiBase={apiBase} signedIn={connected} role={role} onSignIn={() => setShowLogin(true)} searchSeed={clientSearchSeed} /> :
           user?.role === 'client' && ['My projects', 'Milestones', 'Approvals', 'Feedback', 'Communication'].includes(active) ? <ClientPortalPage apiBase={apiBase} signedIn={connected} onSignIn={() => setShowLogin(true)} /> :
           active === 'Team assignment' ? <ProjectTeamAssignmentPage apiBase={apiBase} /> :
           active === 'Projects' ? <ProjectsPage apiBase={apiBase} signedIn={connected} role={role} onSignIn={() => setShowLogin(true)} /> :
@@ -367,7 +542,7 @@ function App({ portal }: { portal?: 'admin' | 'super-admin' }) {
           active === 'Strategic planning' ? <StrategicPlanningPage apiBase={apiBase} signedIn={connected} role={role} onSignIn={() => setShowLogin(true)} /> :
           active === 'Cross-team' ? <CrossTeamPage apiBase={apiBase} signedIn={connected} role={role} onSignIn={() => setShowLogin(true)} /> :
           active === 'People' || active === 'Team members' ? <EmployeesPage apiBase={apiBase} signedIn={connected} role={role} readOnly={role !== 'company_admin'} onSignIn={() => setShowLogin(true)} /> :
-          active === 'My tasks' ? <TasksPage apiBase={apiBase} signedIn={connected} role={role} employeeMode={role === 'employee'} onSignIn={() => setShowLogin(true)} /> :
+          active === 'My tasks' ? <TasksPage apiBase={apiBase} signedIn={connected} role={role} employeeMode={role === 'employee'} onSignIn={() => setShowLogin(true)} searchSeed={taskSearchSeed} /> :
           active === 'Approvals' ? <ApprovalsPage apiBase={apiBase} signedIn={connected} role={role} onSignIn={() => setShowLogin(true)} /> :
           active === 'My projects' && role === 'employee' ? <EmployeeProjectsPage apiBase={apiBase} signedIn={connected} /> :
           active === 'My projects' && portalData ? <PortalHome data={portalData} section={active} /> :
@@ -390,6 +565,30 @@ function App({ portal }: { portal?: 'admin' | 'super-admin' }) {
           <section className="module-placeholder panel"><div className="module-icon"><Sparkles size={20} /></div><p className="eyebrow">WORKSPACE MODULE</p><h2>{active}</h2><p>Live portal data appears here when this module has records. This view uses the authenticated workspace data.</p><button className="primary-button" onClick={() => setActive(portalData?.title ?? 'Overview')}>Back to dashboard <ChevronRight size={15} /></button></section>}
         </div>
       </main>
+      {taskMenu && (() => {
+        const task = summary.tasks.find((item) => item.id === taskMenu.taskId);
+        if (!task) return null;
+        const statusOptions = [
+          { value: 'todo', label: 'Move to To do' },
+          { value: 'in_progress', label: 'Mark in progress' },
+          { value: 'under_review', label: 'Move to review' },
+          { value: 'on_hold', label: 'Put on hold' },
+          { value: 'completed', label: 'Mark completed' },
+        ];
+        return <div role="menu" aria-label={`Actions for ${task.title}`} onClick={(event) => event.stopPropagation()} style={{ position: 'fixed', zIndex: 100, top: taskMenu.top, left: taskMenu.left, width: 220, background: '#fff', border: '1px solid #eeeef4', borderRadius: 10, boxShadow: '0 14px 38px #25244b25', padding: 6 }}>
+          <div style={{ padding: '8px 10px 7px', borderBottom: '1px solid #f1f1f5', marginBottom: 4 }}>
+            <strong style={{ display: 'block', fontSize: 10, color: '#303145', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{task.title}</strong>
+            <small style={{ display: 'block', marginTop: 3, fontSize: 9, color: '#999aa8', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{task.project} · {task.status}</small>
+          </div>
+          {task.projectId ? <button type="button" role="menuitem" onClick={() => { setTaskMenu(null); setProjectDetailId(task.projectId); }} style={menuItemStyle}><FolderKanban size={13} /> Open project</button> : null}
+          <div style={{ padding: '6px 10px 3px', fontSize: 8, letterSpacing: '.5px', textTransform: 'uppercase', color: '#a0a1ae', fontWeight: 700 }}>Change status</div>
+          {statusOptions.map((option) => <button key={option.value} type="button" role="menuitem" disabled={taskBusyId === task.id || task.statusKey === option.value} onClick={() => void updateTaskStatus(task, option.value)} style={{ ...menuItemStyle, opacity: taskBusyId === task.id || task.statusKey === option.value ? 0.45 : 1 }}><Check size={13} /> {taskBusyId === task.id ? 'Updating…' : option.label}</button>)}
+          <div style={{ borderTop: '1px solid #f1f1f5', margin: '4px 0' }} />
+          <button type="button" role="menuitem" onClick={() => { setTaskMenu(null); setTaskSearchSeed({ query: task.title, nonce: Date.now() }); setActive('My tasks'); }} style={menuItemStyle}><CircleCheck size={13} /> Open in My tasks</button>
+        </div>;
+      })()}
+      {projectDetailId !== null && <ProjectDetailDialog apiBase={apiBase} signedIn={connected} projectId={projectDetailId} role={role} onClose={() => setProjectDetailId(null)} onChanged={() => { if (apiBase) void fetch(`${apiBase}/api/dashboard/summary`).then(async (response) => { if (!response.ok) return; const result = await response.json(); if (result?.data) setSummary(result.data); }).catch(() => undefined); }} onOpenEmployeeProjects={role !== 'employee' ? (id, name) => { setProjectDetailId(null); setEmployeeProjects({ id, name }); } : undefined} />}
+      {employeeProjects && <EmployeeProjectsDialog apiBase={apiBase} signedIn={connected} employeeId={employeeProjects.id} role={role} onClose={() => setEmployeeProjects(null)} />}
       {showLogin && <LoginDialog apiBase={apiBase} initialMode={authMode} initialToken={authToken} onModeChange={setAuthMode} onClose={() => setShowLogin(false)} onAuthenticated={completeAuthentication} />}
     </div>
   );

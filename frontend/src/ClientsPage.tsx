@@ -3,7 +3,7 @@ import { BriefcaseBusiness, CircleAlert, MoreHorizontal, Plus, Search, UserRound
 
 type Client = { id: number; name: string; contactName: string; email: string | null; phone: string | null; address: string | null; status: 'active' | 'inactive' | 'prospect'; projectCount: number };
 
-export default function ClientsPage({ apiBase, signedIn, role = 'company_admin', readOnly = false, onSignIn }: { apiBase?: string; signedIn: boolean; role?: string; readOnly?: boolean; onSignIn: () => void }) {
+export default function ClientsPage({ apiBase, signedIn, role = 'company_admin', readOnly = false, onSignIn, searchSeed }: { apiBase?: string; signedIn: boolean; role?: string; readOnly?: boolean; onSignIn: () => void; searchSeed?: { query: string; nonce: number } | null }) {
   const canManage = !readOnly && role === 'company_admin';
   const [clients, setClients] = useState<Client[]>([]);
   const [search, setSearch] = useState('');
@@ -28,6 +28,7 @@ export default function ClientsPage({ apiBase, signedIn, role = 'company_admin',
   }
 
   useEffect(() => { void loadClients(); }, [apiBase, signedIn]);
+  useEffect(() => { if (searchSeed) { setStatus('all'); setSearch(searchSeed.query); } }, [searchSeed]);
 
   const visible = useMemo(() => (clients.filter((client) =>
     (status === 'all' || client.status === status) && `${client.name} ${client.contactName} ${client.email ?? ''}`.toLowerCase().includes(search.toLowerCase()))).slice().sort((a, b) => a.id - b.id), [clients, search, status]);
