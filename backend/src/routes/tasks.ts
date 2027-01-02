@@ -51,7 +51,7 @@ router.get('/', async (req, res, next) => {
       if (!employee[0]) return res.status(403).json({ error: 'Active employee profile required.' });
       filters.push('EXISTS (SELECT 1 FROM task_assignees mine WHERE mine.task_id=t.id AND mine.employee_id=?)'); values.push(employee[0].id);
     }
-    if (search) { filters.push('(t.title LIKE ? OR p.name LIKE ?)'); values.push(`%${search}%`, `%${search}%`); }
+    if (search) { filters.push('(t.title LIKE ? OR p.name LIKE ? OR EXISTS (SELECT 1 FROM task_assignees sa JOIN employees se ON se.id=sa.employee_id AND se.company_id=t.company_id JOIN users su ON su.id=se.user_id WHERE sa.task_id=t.id AND su.full_name LIKE ?))'); values.push(`%${search}%`, `%${search}%`, `%${search}%`); }
     if (status) { filters.push('t.status = ?'); values.push(status); }
     if (projectId && Number.isSafeInteger(projectId)) { filters.push('t.project_id = ?'); values.push(projectId); }
     const [rows] = await pool.execute<RowDataPacket[]>(`SELECT t.id, t.project_id AS projectId, t.title, t.description, t.status, t.priority, t.due_date AS dueDate, t.completed_at AS completedAt, ANY_VALUE(p.name) AS projectName, GROUP_CONCAT(DISTINCT e.id ORDER BY e.id) AS assigneeIds, GROUP_CONCAT(DISTINCT u.full_name ORDER BY e.id SEPARATOR ', ') AS assigneeNames FROM tasks t JOIN projects p ON p.id=t.project_id AND p.company_id=t.company_id LEFT JOIN task_assignees ta ON ta.task_id=t.id LEFT JOIN employees e ON e.id=ta.employee_id AND e.company_id=t.company_id LEFT JOIN users u ON u.id=e.user_id WHERE ${filters.join(' AND ')} GROUP BY t.id ORDER BY t.id ASC LIMIT 1000`, values);
