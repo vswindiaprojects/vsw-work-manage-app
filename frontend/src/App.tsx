@@ -10,6 +10,7 @@ import {
 import QuickAttendance from './QuickAttendance';
 import ProjectDetailDialog from './ProjectDetailDialog';
 import EmployeeProjectsDialog from './EmployeeProjectsDialog';
+import WorkspaceLoader from './WorkspaceLoader';
 import './liquid-glass.css';
 import { IslandMorph, MomentumDock, ProgressiveBlurVeil, useLiquidMotion } from './GlassMotion';
 
@@ -116,6 +117,8 @@ function App({ portal }: { portal?: 'admin' | 'super-admin' }) {
   });
   const [portalData, setPortalData] = useState<any>(null);
   const [connected, setConnected] = useState(false);
+  const [bootChecked, setBootChecked] = useState(false);
+  const [introHold, setIntroHold] = useState(true);
   const [summaryLoaded, setSummaryLoaded] = useState(() => {
     try {
       const cached = JSON.parse(localStorage.getItem('worksphere_summary_cache') ?? 'null');
@@ -149,6 +152,12 @@ function App({ portal }: { portal?: 'admin' | 'super-admin' }) {
   const apiBase = process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, '');
   const role = user?.role ?? '';
   useLiquidMotion();
+
+  // Keep the branded splash visible long enough to read while data requests already run behind it.
+  useEffect(() => {
+    const timer = window.setTimeout(() => setIntroHold(false), 600);
+    return () => window.clearTimeout(timer);
+  }, []);
 
   useEffect(() => {
     if (!apiBase) return;
@@ -195,12 +204,21 @@ function App({ portal }: { portal?: 'admin' | 'super-admin' }) {
   }, []);
 
   useEffect(() => {
-    if (!apiBase) return;
+    if (!apiBase) { setBootChecked(true); return; }
     if (!token()) {
+      let cancelled = false;
       fetch(`${apiBase}/api/auth/refresh`, { method: 'POST', credentials: 'include' })
-        .then(async (response) => { if (!response.ok) return; const result = await response.json(); localStorage.setItem('worksphere_access_token', result.data.accessToken); localStorage.setItem('worksphere_user', JSON.stringify(result.data.user)); setUser(result.data.user as AppUser); window.dispatchEvent(new CustomEvent('worksphere:session-updated', { detail: result.data.user })); })
-        .catch(() => undefined);
-      return;
+        .then(async (response) => {
+          if (!response.ok) { if (!cancelled) setBootChecked(true); return; }
+          const result = await response.json();
+          if (cancelled) return;
+          localStorage.setItem('worksphere_access_token', result.data.accessToken);
+          localStorage.setItem('worksphere_user', JSON.stringify(result.data.user));
+          setUser(result.data.user as AppUser);
+          window.dispatchEvent(new CustomEvent('worksphere:session-updated', { detail: result.data.user }));
+        })
+        .catch(() => { if (!cancelled) setBootChecked(true); });
+      return () => { cancelled = true; };
     }
     let cancelled = false;
     const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -210,15 +228,18 @@ function App({ portal }: { portal?: 'admin' | 'super-admin' }) {
           const response = await fetch(`${apiBase}${path}`, { headers: { Authorization: `Bearer ${token()}` } });
           if (response.ok) return { ok: true as const, body: await response.json() };
           if (response.status >= 400 && response.status < 500) return { ok: false as const, status: response.status };
-        } catch { /* cold start ? retry */ }
-        if (attempt < attempts - 1) await sleep(1500);
+        } catch { /* cold start or network blip: retry with backoff */ }
+        if (attempt < attempts - 1) await sleep(Math.min(700 + attempt * 380, 2200));
       }
       return { ok: false as const, status: 0 };
     }
-    (async () => {
-      if (user?.role === 'company_admin') {
-        const dashboard = await loadJson('/api/dashboard/summary', 4);
-        if (cancelled) return;
+    const isCompanyAdmin = user?.role === 'company_admin';
+    // Summary and portal navigation are independent: fetch both at once so first paint is not blocked twice.
+    const dashboardRequest = isCompanyAdmin ? loadJson('/api/dashboard/summary', 10) : Promise.resolve(null);
+    const portalsRequest = loadJson('/api/portals/me', 10);
+    void Promise.all([
+      dashboardRequest.then((dashboard) => {
+        if (cancelled || !dashboard) return;
         if (dashboard.ok) {
           setSummary(dashboard.body.data);
           setSummaryLoaded(true);
@@ -227,23 +248,24 @@ function App({ portal }: { portal?: 'admin' | 'super-admin' }) {
         } else if (dashboard.status === 401) {
           setConnected(false);
         }
-      }
-      const portals = await loadJson('/api/portals/me', 3);
-      if (cancelled) return;
-      if (portals.ok) {
-        const body = portals.body;
-        setPortalData(body.data);
-        setActive((current) => (Array.isArray(body.data.navigation) && body.data.navigation.includes(current)) ? current : body.data.title);
-        if (user?.role !== 'company_admin') { setSummary(emptySummary); setSummaryLoaded(true); }
-        setConnected(true);
-      } else if (portals.status === 401 || portals.status === 403) {
-        setConnected(false);
-      } else if (user?.role !== 'company_admin') {
-        setConnected(false);
-      }
-    })();
+      }),
+      portalsRequest.then((portals) => {
+        if (cancelled) return;
+        if (portals.ok) {
+          const body = portals.body;
+          setPortalData(body.data);
+          setActive((current) => (Array.isArray(body.data.navigation) && body.data.navigation.includes(current)) ? current : body.data.title);
+          if (!isCompanyAdmin) { setSummary(emptySummary); setSummaryLoaded(true); }
+          setConnected(true);
+        } else if (portals.status === 401 || portals.status === 403) {
+          setConnected(false);
+        } else if (!isCompanyAdmin) {
+          setConnected(false);
+        }
+      }),
+    ]).finally(() => { if (!cancelled) setBootChecked(true); });
     return () => { cancelled = true; };
-  }, [apiBase, user?.role, user?.id]);
+  }, [apiBase, user]);
 
   async function refreshNotifications() {
     if (!apiBase || !connected || !token()) return;
@@ -260,13 +282,6 @@ function App({ portal }: { portal?: 'admin' | 'super-admin' }) {
     if (!apiBase || !connected || !token()) return;
     void refreshNotifications();
   }, [apiBase, connected]);
-
-  useEffect(() => {
-    if (!apiBase || !connected || !token() || !user) return;
-    fetch(`${apiBase}/api/portals/me`, { headers: { Authorization: `Bearer ${token()}` } })
-      .then(async (response) => { if (!response.ok) throw new Error('Portal data unavailable'); const result = await response.json(); setPortalData(result.data); })
-      .catch(() => setPortalData(null));
-  }, [apiBase, connected, user?.role]);
 
   useEffect(() => {
     const query = search.trim();
@@ -467,12 +482,16 @@ function App({ portal }: { portal?: 'admin' | 'super-admin' }) {
     window.dispatchEvent(new CustomEvent('worksphere:session-updated', { detail: nextUser }));
   }
 
+  const bootVisible = introHold || (!summaryLoaded && !bootChecked);
+  const bootOverlay = bootVisible ? <div className="ws-loader-overlay"><WorkspaceLoader label={requiredRole && user?.role !== requiredRole ? 'Opening secure portal' : 'Preparing your workspace'} detail="Loading live projects, tasks and team data…" /></div> : null;
+
   if (requiredRole && user?.role !== requiredRole) {
-    return <LoginDialog apiBase={apiBase} initialMode={authMode} initialToken={authToken} onModeChange={setAuthMode} onClose={() => undefined} onAuthenticated={completeAuthentication} requiredRole={requiredRole} portalTitle={portalLabel ?? undefined} locked switchPortal={portal === 'admin' ? { label: 'Go to Super Admin Portal', href: '/super-admin' } : { label: 'Go to Company Admin Portal', href: '/admin' }} />;
+    return <>{<LoginDialog apiBase={apiBase} initialMode={authMode} initialToken={authToken} onModeChange={setAuthMode} onClose={() => undefined} onAuthenticated={completeAuthentication} requiredRole={requiredRole} portalTitle={portalLabel ?? undefined} locked switchPortal={portal === 'admin' ? { label: 'Go to Super Admin Portal', href: '/super-admin' } : { label: 'Go to Company Admin Portal', href: '/admin' }} />}{bootOverlay}</>;
   }
 
   return (
     <div className="app-shell">
+      {bootOverlay}
       <aside className={`sidebar ${mobileOpen ? 'sidebar-open' : ''}`}>
         <div className="brand"><div className="brand-mark"><Command size={18} strokeWidth={2.6} /></div><span>worksphere</span><button className="icon-button mobile-close" onClick={() => setMobileOpen(false)} aria-label="Close menu"><X size={18} /></button></div>
         <button className="workspace-switch"><div className="workspace-logo">W</div><span className="workspace-copy"><strong>WorkSphere</strong><small>{user ? 'Connected workspace' : 'Sign in to connect'}</small></span><ChevronDown size={15} /></button>
@@ -572,9 +591,9 @@ function App({ portal }: { portal?: 'admin' | 'super-admin' }) {
             <article className="panel workload-panel"><div className="panel-heading"><div><h2>Team workload</h2><p>Tasks assigned this week</p></div><button className="more-button" aria-label="More workload options" onClick={() => setActive('People')}><MoreHorizontal size={19} /></button></div><div className="workload-list">{summary.workload.map((person) => <div className="workload-row" key={person.id ?? person.name}><div className={`avatar avatar-${person.color}`}>{person.initials}</div><div className="workload-info"><div className="workload-label"><span><button type="button" className="workload-name-btn" disabled={!person.id} onClick={() => { if (person.id) setEmployeeProjects({ id: person.id, name: person.name }); }} title={person.id ? `View all projects for ${person.name}` : undefined}>{person.name}</button><small>{person.role}</small></span><b>{person.done}/{person.total}</b></div><div className="progress-track"><i style={{ width: `${(person.done / person.total) * 100}%` }} /></div></div></div>)}</div><button className="workload-link" onClick={() => setActive('People')}>See team workload <ChevronRight size={14} /></button></article></section>
 
           <footer className="page-footer"><span><span className="footer-dot" />Live database records</span><span>Dashboard data loaded</span></footer>
-          </> : <section className="module-placeholder panel"><div className="module-icon">{connected ? <CircleAlert size={20} /> : <Sparkles size={20} />}</div><h2>{connected ? 'Loading live workspace data?' : 'Sign in to view live Project activity'}</h2><p>{connected ? 'Reconnecting to the live workspace API. The chart will appear automatically.' : 'Sign in with your WorkSphere account to load real workspace data and the animated Project activity graph.'}</p>{connected ? <button className="primary-button" onClick={() => window.location.reload()}>Retry <ChevronRight size={14} /></button> : <button className="primary-button" onClick={() => setShowLogin(true)}>Sign in <ChevronRight size={14} /></button>}</section>}
+          </> : connected ? <section className="module-placeholder panel"><WorkspaceLoader compact label="Reconnecting to live workspace" /></section> : <section className="module-placeholder panel"><div className="module-icon"><Sparkles size={20} /></div><h2>Sign in to view live Project activity</h2><p>Sign in with your WorkSphere account to load real workspace data and the animated Project activity graph.</p><button className="primary-button" onClick={() => setShowLogin(true)}>Sign in <ChevronRight size={14} /></button></section>}
           </> :
-          <Suspense fallback={<div className="client-loading">Loading workspace module…</div>}>
+          <Suspense fallback={<div className="client-loading"><WorkspaceLoader compact label="Loading workspace module" /></div>}>
           active === 'Features' ? <FeaturesPage available={visibleNav.map((item) => item.label)} onNavigate={setActive} /> :
           user?.role === 'super_admin' && ['Users', 'Admins', 'Projects', 'Roles & permissions', 'System settings', 'Audit logs', 'Global reports', 'Notifications'].includes(active) ? <SuperAdminPage apiBase={apiBase} section={active} userId={user!.id} /> :
           active === 'Clients' && role === 'company_admin' ? <ClientsPage apiBase={apiBase} signedIn={connected} role={role} onSignIn={() => setShowLogin(true)} searchSeed={clientSearchSeed} /> :

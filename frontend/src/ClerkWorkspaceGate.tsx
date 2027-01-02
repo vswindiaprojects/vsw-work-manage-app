@@ -3,6 +3,7 @@
 import { SignInButton, SignUpButton, useAuth, useClerk } from '@clerk/nextjs';
 import { useEffect, useState } from 'react';
 import App from './App';
+import { WorkspaceBootScreen } from './WorkspaceLoader';
 
 type WorkspaceUser = { id: number; companyId: number | null; email: string; name: string; role: string };
 const apiBase = process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, '');
@@ -51,7 +52,7 @@ export default function ClerkWorkspaceGate() {
   }
 
   if (status === 'ready') return <App />;
-  if (status === 'checking' || !isLoaded) return <main className="clerk-auth-page"><section><div className="brand-mark">W</div><h1>Connecting your workspace…</h1><p>Checking your Clerk session and WorkSphere account.</p></section></main>;
+  if (status === 'checking' || !isLoaded) return <WorkspaceBootScreen label="Connecting your workspace" detail="Checking your Clerk session and WorkSphere account…" />;
   if (status === 'setup') return <main className="clerk-auth-page"><form className="clerk-setup-card" onSubmit={createWorkspace}><div className="brand-mark">W</div><h1>Create your workspace</h1><p>Your Clerk account is ready. Add a company name to create the first admin workspace.</p><label>Company name<input required minLength={2} maxLength={160} value={companyName} onChange={(event) => setCompanyName(event.target.value)} /></label>{error && <p className="login-error">{error}</p>}<button className="primary-button login-submit">Continue</button></form></main>;
   return <main className="clerk-auth-page"><section className="clerk-welcome-card"><div className="brand-mark">W</div><h1>Welcome to WorkSphere</h1><p>Sign in or create an account. WorkSphere verifies your Clerk identity before opening workspace data.</p>{error && <p className="login-error">{error}</p>}<div className="clerk-welcome-actions"><SignInButton mode="modal"><button className="primary-button">Sign in</button></SignInButton><SignUpButton mode="modal"><button className="secondary-button">Create account</button></SignUpButton></div></section></main>;
 }

@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import App from './App';
+import { WorkspaceBootScreen } from './WorkspaceLoader';
 
 export default function LocalWorkspaceGate({ portal }: { portal?: 'admin' | 'super-admin' }) {
   const [mounted, setMounted] = useState(false);
@@ -9,7 +10,7 @@ export default function LocalWorkspaceGate({ portal }: { portal?: 'admin' | 'sup
   useEffect(() => { setMounted(true); }, []);
 
   if (!mounted) {
-    return <main className="clerk-auth-page"><section><div className="brand-mark">W</div><h1>Loading WorkSphere…</h1><p>Opening your workspace.</p></section></main>;
+    return <WorkspaceBootScreen label={portal === 'admin' ? 'Opening admin portal' : portal === 'super-admin' ? 'Opening super admin portal' : 'Opening WorkSphere'} detail="Loading your workspace data and live records…" />;
   }
 
   return <App portal={portal} />;

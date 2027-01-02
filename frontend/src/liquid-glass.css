@@ -1391,3 +1391,215 @@ button, a, input, select, textarea, .nav-item, .dock-pill, .workload-name-btn { 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.001ms !important; animation-iteration-count: 1 !important; transition-duration: 0.001ms !important; }
 }
+
+/* --------------------------------------------------------------------------
+   App-open Liquid Glass loading animation
+   -------------------------------------------------------------------------- */
+.ws-loader-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 300;
+  display: grid;
+  place-items: center;
+  padding: max(24px, env(safe-area-inset-top)) max(20px, env(safe-area-inset-right)) max(24px, env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left));
+  background:
+    radial-gradient(circle at 18% 16%, rgba(196, 188, 255, 0.72) 0%, transparent 44%),
+    radial-gradient(circle at 84% 82%, rgba(188, 224, 255, 0.66) 0%, transparent 46%),
+    linear-gradient(155deg, #f9f9ff 0%, #eef1fa 58%, #e9eeff 100%);
+  animation: wsLoaderOverlayIn 0.28s var(--ws-ease) both;
+}
+.ws-loader {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 11px;
+  max-width: 330px;
+  padding: 10px;
+  text-align: center;
+}
+.ws-loader-stage {
+  position: relative;
+  width: 96px;
+  height: 96px;
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+.ws-loader-ring {
+  position: absolute;
+  border-radius: 50%;
+  pointer-events: none;
+}
+.ws-loader-ring-a {
+  inset: 0;
+  border: 3px solid rgba(91, 80, 232, 0.13);
+  border-top-color: #5b50e8;
+  border-right-color: rgba(91, 80, 232, 0.48);
+  animation: wsLoaderSpin 1.25s cubic-bezier(0.55, 0.15, 0.45, 0.85) infinite;
+}
+.ws-loader-ring-b {
+  inset: 11px;
+  border: 2px dashed rgba(91, 80, 232, 0.22);
+  animation: wsLoaderSpin 6s linear infinite reverse;
+}
+.ws-loader-orb {
+  position: absolute;
+  border-radius: 50%;
+  pointer-events: none;
+}
+.ws-loader-orb-a {
+  top: 2px;
+  left: 10px;
+  width: 16px;
+  height: 16px;
+  background: radial-gradient(circle at 35% 30%, #fff, #b9aeff 45%, #7c6ffb);
+  box-shadow: 0 4px 12px rgba(91, 80, 232, 0.32);
+  animation: wsLoaderOrbit 2.4s ease-in-out infinite;
+}
+.ws-loader-orb-b {
+  right: 7px;
+  bottom: 5px;
+  width: 11px;
+  height: 11px;
+  background: radial-gradient(circle at 35% 30%, #fff, #a9dcff 45%, #68b7f5);
+  box-shadow: 0 3px 9px rgba(83, 155, 224, 0.3);
+  animation: wsLoaderOrbit 2.9s ease-in-out infinite reverse;
+}
+.ws-loader-mark {
+  position: relative;
+  width: 48px;
+  height: 48px;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border-radius: 16px;
+  background: linear-gradient(145deg, #7c6ffb 0%, #5548e4 58%, #4436cf 100%);
+  box-shadow: 0 12px 26px rgba(84, 72, 228, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.55);
+  color: #fff;
+  font: 800 22px/1 var(--ws-font-display);
+  animation: wsLoaderBreathe 2.1s ease-in-out infinite;
+}
+.ws-loader-shine {
+  position: absolute;
+  inset: -40% -15%;
+  background: linear-gradient(110deg, transparent 35%, rgba(255, 255, 255, 0.55) 50%, transparent 65%);
+  transform: translateX(-120%);
+  animation: wsLoaderShine 1.9s ease-in-out infinite;
+  pointer-events: none;
+}
+.ws-loader-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--ws-text);
+  font: 700 15px/1.3 var(--ws-font-display);
+  letter-spacing: -0.01em;
+}
+.ws-loader-dots {
+  display: inline-flex;
+  gap: 3px;
+  margin-left: 2px;
+}
+.ws-loader-dots i {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--ws-primary);
+  animation: wsLoaderDot 1.15s ease-in-out infinite;
+}
+.ws-loader-dots i:nth-child(2) { animation-delay: 0.14s; }
+.ws-loader-dots i:nth-child(3) { animation-delay: 0.28s; }
+.ws-loader-detail {
+  margin-top: -4px;
+  color: var(--ws-text-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.ws-loader-bar {
+  position: relative;
+  width: 132px;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: rgba(91, 80, 232, 0.12);
+}
+.ws-loader-bar i {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 44%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #7c6ffb, #5b50e8, #68b7f5);
+  animation: wsLoaderBar 1.35s ease-in-out infinite;
+}
+.ws-loader-compact {
+  flex-direction: row;
+  gap: 9px;
+  max-width: none;
+  padding: 3px;
+  text-align: left;
+}
+.ws-loader-compact .ws-loader-stage {
+  width: 32px;
+  height: 32px;
+}
+.ws-loader-compact .ws-loader-ring-a { border-width: 2px; }
+.ws-loader-compact .ws-loader-ring-b,
+.ws-loader-compact .ws-loader-orb,
+.ws-loader-compact .ws-loader-shine,
+.ws-loader-compact .ws-loader-bar { display: none; }
+.ws-loader-compact .ws-loader-mark {
+  width: 22px;
+  height: 22px;
+  border-radius: 7px;
+  font-size: 11px;
+  box-shadow: 0 4px 10px rgba(84, 72, 228, 0.28);
+  animation: none;
+}
+.ws-loader-compact .ws-loader-title {
+  color: var(--ws-text-secondary);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.clerk-auth-page > .ws-loader {
+  padding: 24px;
+}
+@keyframes wsLoaderOverlayIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes wsLoaderSpin {
+  to { transform: rotate(360deg); }
+}
+@keyframes wsLoaderOrbit {
+  0%, 100% { transform: translate3d(0, 0, 0) scale(1); }
+  50% { transform: translate3d(4px, -4px, 0) scale(1.12); }
+}
+@keyframes wsLoaderBreathe {
+  0%, 100% { transform: translateY(0) scale(1); }
+  50% { transform: translateY(-3px) scale(1.04); }
+}
+@keyframes wsLoaderShine {
+  0%, 35% { transform: translateX(-120%); }
+  70%, 100% { transform: translateX(120%); }
+}
+@keyframes wsLoaderDot {
+  0%, 80%, 100% { opacity: 0.25; transform: translateY(0); }
+  40% { opacity: 1; transform: translateY(-2px); }
+}
+@keyframes wsLoaderBar {
+  0% { transform: translateX(-110%); }
+  100% { transform: translateX(330%); }
+}
+@media (max-width: 480px), (hover: none) and (pointer: coarse) {
+  .ws-loader-stage { width: 84px; height: 84px; }
+  .ws-loader-mark { width: 42px; height: 42px; border-radius: 14px; font-size: 19px; }
+  .ws-loader-compact .ws-loader-stage { width: 32px; height: 32px; }
+  .ws-loader-compact .ws-loader-mark { width: 22px; height: 22px; border-radius: 7px; font-size: 11px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ws-loader-ring, .ws-loader-orb, .ws-loader-mark, .ws-loader-shine, .ws-loader-dots i, .ws-loader-bar i { animation: none !important; }
+  .ws-loader-shine { display: none; }
+  .ws-loader-bar i { transform: translateX(80%); }
+}
