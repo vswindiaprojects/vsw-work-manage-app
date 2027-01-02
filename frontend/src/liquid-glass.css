@@ -1356,3 +1356,38 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
     background: #fff;
   }
 }
+
+/* --------------------------------------------------------------------------
+   Speed + smoothness tuning for desktop, Android and iOS
+   -------------------------------------------------------------------------- */
+button, a, input, select, textarea, .nav-item, .dock-pill, .workload-name-btn { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+.sidebar, .notification-popover, .global-search-results, .task-menu, .dialog-backdrop, .task-table-wrap, .clients-table-wrap, .billing-table-wrap, .attendance-table-wrap, .leave-table-wrap, .table-wrap { -webkit-overflow-scrolling: touch; }
+.sidebar { overscroll-behavior: contain; }
+.dock-viewport { touch-action: pan-y; overscroll-behavior-x: contain; }
+@supports (height: 100dvh) {
+  .sidebar { height: 100dvh; }
+  .main-area { min-height: 100dvh; }
+}
+@media (max-width: 850px), (hover: none) and (pointer: coarse) {
+  html { scroll-behavior: auto; }
+  body { background-attachment: scroll; }
+  .progressive-veil { display: none !important; }
+  .panel, .stat-card, .client-summary article, .project-summary article, .goal-card, .leave-balance-card, .billing-plan-card,
+  .glass-dock, .island-morph, .notification-popover, .global-search-results, .task-menu, .glass-menu,
+  .login-dialog, .enterprise-modal-card, .enterprise-modal > form, .enterprise-modal > section, .employee-punch-panel {
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+    background: rgba(255, 255, 255, 0.92) !important;
+  }
+  .island-morph, .glass-dock { background: rgba(255, 255, 255, 0.95) !important; }
+  .task-menu, .global-search-results, .notification-popover, .login-dialog { background: #fff !important; }
+  .sidebar { -webkit-backdrop-filter: blur(14px) saturate(140%) !important; backdrop-filter: blur(14px) saturate(140%) !important; background: linear-gradient(170deg, rgba(255, 255, 255, 0.95) 0%, rgba(246, 248, 255, 0.9) 100%); }
+  .topbar { -webkit-backdrop-filter: blur(12px) saturate(140%) !important; backdrop-filter: blur(12px) saturate(140%) !important; background: rgba(255, 255, 255, 0.88); }
+  .panel::before, .stat-card::before, .dock-pill::before, .mobile-close::before { display: none; }
+  .island-orb i, .wave, .score { animation: none; }
+  .page-enter, .content-wrap > * { animation-duration: 0.001ms !important; }
+  .dock-track { will-change: auto; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.001ms !important; animation-iteration-count: 1 !important; transition-duration: 0.001ms !important; }
+}

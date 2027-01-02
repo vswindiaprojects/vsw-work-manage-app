@@ -35,7 +35,9 @@ export function useLiquidMotion() {
     const cleanups: Array<() => void> = [];
 
     /* ----------------------------- Specular tracking ----------------------------- */
-    if (!reduced) {
+    // Only run cursor-driven specular painting on fine-pointer desktops; touch devices skip it for 60fps scrolling.
+    const finePointer = window.matchMedia?.('(hover: hover) and (pointer: fine)').matches ?? true;
+    if (!reduced && finePointer && window.innerWidth > 850) {
       const specSelector = [
         '.panel', '.stat-card', '.client-summary article', '.project-summary article',
         '.goal-card', '.billing-plan-card', '.leave-balance-card', '.login-dialog',

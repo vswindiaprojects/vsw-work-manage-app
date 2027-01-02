@@ -7,39 +7,40 @@ import {
   FolderKanban, Inbox, LayoutDashboard, Menu, MoreHorizontal, Plus, Search,
   Settings2, Sparkles, Target, Users, X, Zap,
 } from 'lucide-react';
-import ClientsPage from './ClientsPage';
-import ProjectsPage from './ProjectsPage';
-import ProjectTeamAssignmentPage from './ProjectTeamAssignmentPage';
-import SuperAdminPage from './SuperAdminPage';
-import EmployeesPage from './EmployeesPage';
-import TasksPage from './TasksPage';
-import EmployeeProjectsPage from './EmployeeProjectsPage';
-import AttendancePage from './AttendancePage';
 import QuickAttendance from './QuickAttendance';
-import LeavePage from './LeavePage';
-import TimeTrackingPage from './TimeTrackingPage';
-import GoalsPage from './GoalsPage';
-import CalendarPage from './CalendarPage';
-import ClientPortalPage from './ClientPortalPage';
-import AutomationPage from './AutomationPage';
-import BillingPage from './BillingPage';
-import EnterpriseModulesPage from './EnterpriseModulesPage';
-import ResourcePlanningPage from './ResourcePlanningPage';
-import ReportsPage from './ReportsPage';
-import AIProjectAssistantPage from './AIProjectAssistantPage';
-import FeaturesPage from './FeaturesPage';
-import AdminControlsPage from './AdminControlsPage';
-import PortfoliosPage from './PortfoliosPage';
-import StrategicPlanningPage from './StrategicPlanningPage';
-import TemplatesPage from './TemplatesPage';
-import CrossTeamPage from './CrossTeamPage';
-import ApprovalsPage from './ApprovalsPage';
 import ProjectDetailDialog from './ProjectDetailDialog';
 import EmployeeProjectsDialog from './EmployeeProjectsDialog';
 import './liquid-glass.css';
 import { IslandMorph, MomentumDock, ProgressiveBlurVeil, useLiquidMotion } from './GlassMotion';
 
+// Route-level code splitting keeps the initial dashboard bundle small and fast on mobile networks.
 const ActivityChart = lazy(() => import('./ActivityChart'));
+const ClientsPage = lazy(() => import('./ClientsPage'));
+const ProjectsPage = lazy(() => import('./ProjectsPage'));
+const ProjectTeamAssignmentPage = lazy(() => import('./ProjectTeamAssignmentPage'));
+const SuperAdminPage = lazy(() => import('./SuperAdminPage'));
+const EmployeesPage = lazy(() => import('./EmployeesPage'));
+const TasksPage = lazy(() => import('./TasksPage'));
+const EmployeeProjectsPage = lazy(() => import('./EmployeeProjectsPage'));
+const AttendancePage = lazy(() => import('./AttendancePage'));
+const LeavePage = lazy(() => import('./LeavePage'));
+const TimeTrackingPage = lazy(() => import('./TimeTrackingPage'));
+const GoalsPage = lazy(() => import('./GoalsPage'));
+const CalendarPage = lazy(() => import('./CalendarPage'));
+const ClientPortalPage = lazy(() => import('./ClientPortalPage'));
+const AutomationPage = lazy(() => import('./AutomationPage'));
+const BillingPage = lazy(() => import('./BillingPage'));
+const EnterpriseModulesPage = lazy(() => import('./EnterpriseModulesPage'));
+const ResourcePlanningPage = lazy(() => import('./ResourcePlanningPage'));
+const ReportsPage = lazy(() => import('./ReportsPage'));
+const AIProjectAssistantPage = lazy(() => import('./AIProjectAssistantPage'));
+const FeaturesPage = lazy(() => import('./FeaturesPage'));
+const AdminControlsPage = lazy(() => import('./AdminControlsPage'));
+const PortfoliosPage = lazy(() => import('./PortfoliosPage'));
+const StrategicPlanningPage = lazy(() => import('./StrategicPlanningPage'));
+const TemplatesPage = lazy(() => import('./TemplatesPage'));
+const CrossTeamPage = lazy(() => import('./CrossTeamPage'));
+const ApprovalsPage = lazy(() => import('./ApprovalsPage'));
 
 type Summary = {
   clients: number; employees: number; activeProjects: number; pendingTasks: number;
@@ -573,8 +574,9 @@ function App({ portal }: { portal?: 'admin' | 'super-admin' }) {
           <footer className="page-footer"><span><span className="footer-dot" />Live database records</span><span>Dashboard data loaded</span></footer>
           </> : <section className="module-placeholder panel"><div className="module-icon">{connected ? <CircleAlert size={20} /> : <Sparkles size={20} />}</div><h2>{connected ? 'Loading live workspace data?' : 'Sign in to view live Project activity'}</h2><p>{connected ? 'Reconnecting to the live workspace API. The chart will appear automatically.' : 'Sign in with your WorkSphere account to load real workspace data and the animated Project activity graph.'}</p>{connected ? <button className="primary-button" onClick={() => window.location.reload()}>Retry <ChevronRight size={14} /></button> : <button className="primary-button" onClick={() => setShowLogin(true)}>Sign in <ChevronRight size={14} /></button>}</section>}
           </> :
+          <Suspense fallback={<div className="client-loading">Loading workspace module…</div>}>
           active === 'Features' ? <FeaturesPage available={visibleNav.map((item) => item.label)} onNavigate={setActive} /> :
-          user?.role === 'super_admin' && ['Users', 'Admins', 'Projects', 'Roles & permissions', 'System settings', 'Audit logs', 'Global reports', 'Notifications'].includes(active) ? <SuperAdminPage apiBase={apiBase} section={active} userId={user.id} /> :
+          user?.role === 'super_admin' && ['Users', 'Admins', 'Projects', 'Roles & permissions', 'System settings', 'Audit logs', 'Global reports', 'Notifications'].includes(active) ? <SuperAdminPage apiBase={apiBase} section={active} userId={user!.id} /> :
           active === 'Clients' && role === 'company_admin' ? <ClientsPage apiBase={apiBase} signedIn={connected} role={role} onSignIn={() => setShowLogin(true)} searchSeed={clientSearchSeed} /> :
           user?.role === 'client' && ['My projects', 'Milestones', 'Approvals', 'Feedback', 'Communication'].includes(active) ? <ClientPortalPage apiBase={apiBase} signedIn={connected} onSignIn={() => setShowLogin(true)} /> :
           active === 'Team assignment' ? <ProjectTeamAssignmentPage apiBase={apiBase} /> :
@@ -604,7 +606,8 @@ function App({ portal }: { portal?: 'admin' | 'super-admin' }) {
           active === 'Comments' ? <TasksPage apiBase={apiBase} signedIn={connected} role={role} employeeMode={role === 'employee'} onSignIn={() => setShowLogin(true)} /> :
           ['Risks','Issues','Documents','File upload','Forms','Assigned forms'].includes(active) ? <EnterpriseModulesPage apiBase={apiBase} section={active === 'File upload' ? 'Documents' : active} onSignIn={() => setShowLogin(true)} /> :
           portalData ? <PortalHome data={portalData} section={active} /> :
-          <section className="module-placeholder panel"><div className="module-icon"><Sparkles size={20} /></div><p className="eyebrow">WORKSPACE MODULE</p><h2>{active}</h2><p>Live portal data appears here when this module has records. This view uses the authenticated workspace data.</p><button className="primary-button" onClick={() => setActive(portalData?.title ?? 'Overview')}>Back to dashboard <ChevronRight size={15} /></button></section>}
+          <section className="module-placeholder panel"><div className="module-icon"><Sparkles size={20} /></div><p className="eyebrow">WORKSPACE MODULE</p><h2>{active}</h2><p>Live portal data appears here when this module has records. This view uses the authenticated workspace data.</p><button className="primary-button" onClick={() => setActive(portalData?.title ?? 'Overview')}>Back to dashboard <ChevronRight size={15} /></button></section>
+          </Suspense>}
         </div>
       </main>
       {taskMenu && (() => {
